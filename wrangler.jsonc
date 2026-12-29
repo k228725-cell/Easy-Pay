@@ -15,9 +15,9 @@
   ],
   "vars": {
     // LINE Login channel 的 Channel ID（公開資訊，不是密鑰）
-    "LINE_LOGIN_CHANNEL_ID": "",
+    "LINE_LOGIN_CHANNEL_ID": "2013482279",
     // LIFF 分頁上的 LIFF ID，例如 1234567890-AbCdEfGh
-    "LIFF_ID": ""
+    "LIFF_ID": "2013482279-0euWhxwy"
   },
   // UTC 19:30 = 台北 03:30，清掉過期的 webhook 去重紀錄
   "triggers": { "crons": ["30 19 * * *"] }
