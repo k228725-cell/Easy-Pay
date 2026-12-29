@@ -1,0 +1,176 @@
+import { type Context, Hono } from "hono";
+import { readToken, signToken } from "../crypto";
+import { cancelEvent, createEvent, type EventRow, getEvent, myUpcomingEvents, parseEventInput, updateEvent } from "../domain/events";
+import { addNotice } from "../domain/notices";
+import { admitByLink, isMember, saveUser } from "../domain/people";
+import { attendees, getSignup, MAX_GUESTS, promoteWaitlist, signUp, withdraw } from "../domain/signup";
+import type { Env } from "../env";
+import { verifyIdToken } from "../line/client";
+import { party, promotedText } from "../line/messages";
+import { formatTaipei, toTaipeiInput } from "../time";
+
+const SESSION_TTL = 12 * 60 * 60 * 1000;
+
+type App = { Bindings: Env; Variables: { userId: string } };
+type Ctx = Context<App>;
+
+export const api = new Hono<App>();
+
+const fail = (c: Ctx, status: 400 | 401 | 403 | 404 | 409, error: string) => c.json({ error }, status);
+
+async function body(c: Ctx): Promise<Record<string, unknown>> {
+  const value: unknown = await c.req.json().catch(() => null);
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+api.get("/config", (c) => c.json({ liffId: c.env.LIFF_ID }));
+
+api.post("/session", async (c) => {
+  const { idToken } = await body(c);
+  const profile = typeof idToken === "string" ? await verifyIdToken(c.env, idToken) : null;
+  if (!profile) return fail(c, 401, "登入已過期，請關掉這個頁面，再從 LINE 重新打開。");
+  const now = Date.now();
+  await saveUser(c.env.DB, profile.sub, profile.name ?? null, now);
+  return c.json({ token: await signToken(c.env.SIGNING_SECRET, "session", profile.sub, now + SESSION_TTL) });
+});
+
+// 以下都要登入
+api.use("*", async (c, next) => {
+  const token = c.req.header("Authorization")?.replace(/^Bearer /, "") ?? "";
+  const userId = await readToken(c.env.SIGNING_SECRET, "session", token, Date.now());
+  if (!userId) return fail(c, 401, "登入已過期，請關掉這個頁面，再從 LINE 重新打開。");
+  c.set("userId", userId);
+  await next();
+});
+
+/** 用群組連結裡的代碼換取群組身分。回傳 groupId，或 null 代表不能進。 */
+async function admit(c: Ctx, token: unknown) {
+  const groupId = typeof token === "string" ? await readToken(c.env.SIGNING_SECRET, "group", token, Date.now()) : null;
+  return groupId && (await admitByLink(c.env, groupId, c.get("userId"))) ? groupId : null;
+}
+
+/** 看得到這個活動才回傳；看不到和不存在給一樣的答案 */
+async function visibleEvent(c: Ctx) {
+  const id = Number(c.req.param("id"));
+  const event = Number.isSafeInteger(id) ? await getEvent(c.env.DB, id) : null;
+  return event && (await isMember(c.env.DB, event.group_id, c.get("userId"))) ? event : null;
+}
+
+const NOT_FOUND = "找不到活動，或你不在這個群組裡。";
+
+async function eventJson(c: Ctx, event: EventRow) {
+  const userId = c.get("userId");
+  const now = Date.now();
+  const mine = await getSignup(c.env.DB, event.id, userId);
+  const people = await attendees(c.env.DB, event.id);
+  return {
+    id: event.id,
+    title: event.title,
+    when: formatTaipei(event.starts_at, now),
+    startsAt: toTaipeiInput(event.starts_at),
+    location: event.location,
+    capacity: event.capacity,
+    fee: event.fee,
+    note: event.note,
+    host: event.host,
+    headcount: event.headcount,
+    waiting: event.waiting,
+    cancelled: event.status === "cancelled",
+    started: event.starts_at <= now,
+    canEdit: event.created_by === userId && event.status === "open",
+    mine,
+    maxGuests: MAX_GUESTS,
+    // 不對外提供 LINE userId
+    people: people.map((p) => ({ name: party(p), status: p.status })),
+  };
+}
+
+api.post("/group", async (c) => {
+  const groupId = await admit(c, (await body(c)).g);
+  if (!groupId) return fail(c, 403, "這個連結已失效，或你不在這個群組裡。請回群組重新輸入指令。");
+  const group = await c.env.DB.prepare("SELECT name FROM chat_groups WHERE group_id = ?1").bind(groupId).first<{ name: string | null }>();
+  return c.json({ name: group?.name ?? "群組" });
+});
+
+api.get("/me/events", async (c) => {
+  const now = Date.now();
+  const events = await myUpcomingEvents(c.env.DB, c.get("userId"), now);
+  return c.json({
+    events: events.map((e) => ({
+      id: e.id, title: e.title, when: formatTaipei(e.starts_at, now), location: e.location,
+      group: e.group_name, status: e.my_status, guests: e.my_guests,
+    })),
+  });
+});
+
+api.post("/events", async (c) => {
+  const data = await body(c);
+  const input = parseEventInput(data);
+  if (typeof input === "string") return fail(c, 400, input);
+  const now = Date.now();
+  if (input.startsAt <= now) return fail(c, 400, "活動時間要晚於現在");
+  const groupId = await admit(c, data.g);
+  if (!groupId) return fail(c, 403, "這個連結已失效，或你不在這個群組裡。請回群組重新輸入「開團」。");
+  const id = await createEvent(c.env.DB, groupId, c.get("userId"), input, now);
+  return c.json({ id }, 201);
+});
+
+api.get("/events/:id", async (c) => {
+  const event = await visibleEvent(c);
+  return event ? c.json(await eventJson(c, event)) : fail(c, 404, NOT_FOUND);
+});
+
+api.put("/events/:id", async (c) => {
+  const event = await visibleEvent(c);
+  if (!event) return fail(c, 404, NOT_FOUND);
+  if (event.created_by !== c.get("userId")) return fail(c, 403, "只有主揪可以修改活動。");
+  if (event.status === "cancelled") return fail(c, 409, "活動已經取消，不能修改。");
+  const input = parseEventInput(await body(c));
+  if (typeof input === "string") return fail(c, 400, input);
+  const now = Date.now();
+  if (input.startsAt !== event.starts_at && input.startsAt <= now) return fail(c, 400, "活動時間要晚於現在");
+  if (!(await updateEvent(c.env.DB, event.id, input))) return fail(c, 409, "人數上限不能低於目前已報名的人數。");
+
+  if (input.startsAt !== event.starts_at || input.location !== event.location) {
+    const place = input.location ? `，地點：${input.location}` : "";
+    await addNotice(c.env.DB, event.group_id, `「${input.title}」有更新：${formatTaipei(input.startsAt, now)}${place}`, now);
+  }
+  const promoted = await promoteWaitlist(c.env.DB, event.id, now);
+  if (promoted.length) await addNotice(c.env.DB, event.group_id, promotedText(input.title, promoted), now);
+  return c.json(await eventJson(c, (await getEvent(c.env.DB, event.id))!));
+});
+
+api.post("/events/:id/cancel", async (c) => {
+  const event = await visibleEvent(c);
+  if (!event) return fail(c, 404, NOT_FOUND);
+  if (event.created_by !== c.get("userId")) return fail(c, 403, "只有主揪可以取消活動。");
+  if (await cancelEvent(c.env.DB, event.id)) {
+    const now = Date.now();
+    await addNotice(c.env.DB, event.group_id, `「${event.title}」（${formatTaipei(event.starts_at, now)}）已由主揪取消。`, now);
+  }
+  return c.json(await eventJson(c, (await getEvent(c.env.DB, event.id))!));
+});
+
+api.put("/events/:id/signup", async (c) => {
+  const event = await visibleEvent(c);
+  if (!event) return fail(c, 404, NOT_FOUND);
+  const guests = (await body(c)).guests;
+  if (typeof guests !== "number" || !Number.isInteger(guests) || guests < 0 || guests > MAX_GUESTS) {
+    return fail(c, 400, `朋友人數請填 0 到 ${MAX_GUESTS}`);
+  }
+  const now = Date.now();
+  const result = await signUp(c.env.DB, event.id, c.get("userId"), guests, now);
+  if (!result.ok) return fail(c, 409, result.reason === "closed" ? "活動已經開始或取消，不能報名了。" : "位子不夠，已保留你原本的報名。");
+  if (result.promoted.length) await addNotice(c.env.DB, event.group_id, promotedText(event.title, result.promoted), now);
+  return c.json(await eventJson(c, (await getEvent(c.env.DB, event.id))!));
+});
+
+api.delete("/events/:id/signup", async (c) => {
+  const event = await visibleEvent(c);
+  if (!event) return fail(c, 404, NOT_FOUND);
+  const now = Date.now();
+  const promoted = await withdraw(c.env.DB, event.id, c.get("userId"), now);
+  if (!promoted) return fail(c, 409, "你沒有報名，或活動已經開始。");
+  if (promoted.length) await addNotice(c.env.DB, event.group_id, promotedText(event.title, promoted), now);
+  return c.json(await eventJson(c, (await getEvent(c.env.DB, event.id))!));
+});

@@ -1,1 +1,99 @@
 # Easy-Pay
+
+LINE 群組揪團 BOT：開活動、報名、候補、查自己的活動。拆帳、提醒、行事曆與統計會在後續階段加入。
+
+## 目前可以做什麼
+
+| 在哪裡 | 輸入 | 效果 |
+|---|---|---|
+| 群組 | `開團` | 打開表單建立活動 |
+| 群組 | `活動`、`活動 12` | 顯示報名卡片 |
+| 群組 | `報名 12`、`報名 12 +1` | 報名，可帶朋友；額滿自動排候補 |
+| 群組 | `取消 12` | 取消報名，候補自動遞補 |
+| 群組 | `名單 12` | 看誰要去 |
+| 群組、私訊 | `我的活動` | 看自己報名的活動 |
+| 群組、私訊 | `叫我 小明` | 改名單上顯示的名字 |
+| 群組 | `說明` | 指令說明 |
+
+其他聊天內容不回應，也不儲存。在網頁上造成的異動（候補遞補、改時間、取消活動）會等群組下次有人說話時，用免費的回覆通知，不消耗每月推播額度。
+
+## 第一次安裝
+
+需要一台裝了 Node.js 22 以上的電腦，以及 Cloudflare 帳號。
+
+### 1. LINE 設定
+
+1. 建立 LINE 官方帳號，並在 [LINE Official Account Manager](https://manager.line.biz/) 啟用 Messaging API。
+2. 在 [LINE Developers Console](https://developers.line.biz/console/) 的 Messaging API channel：
+   - 開啟 **Allow bot to join group chats**
+   - 關閉自動回應訊息（Auto-reply messages）
+   - 記下 **Channel secret**，並產生 **Channel access token (long-lived)**
+3. 在**同一個 Provider** 建立 **LINE Login** channel。Provider 不同的話，兩邊的使用者 ID 對不起來。
+   - 記下 **Channel ID**
+
+### 2. 部署
+
+```bash
+npm ci
+```
+
+```bash
+npx wrangler login
+```
+
+```bash
+npx wrangler d1 create easy-pay
+```
+
+把印出的 `database_id` 填進 `wrangler.jsonc`，並填入 `LINE_LOGIN_CHANNEL_ID`，然後：
+
+```bash
+npm run db:remote
+```
+
+```bash
+npm run deploy
+```
+
+設定密鑰。每個指令執行後才貼上內容，不要寫進檔案：
+
+```bash
+npx wrangler secret put LINE_CHANNEL_SECRET
+```
+
+```bash
+npx wrangler secret put LINE_CHANNEL_ACCESS_TOKEN
+```
+
+`SIGNING_SECRET` 是自己產生的隨機字串，這個指令會直接產生並存入：
+
+```bash
+openssl rand -hex 32 | npx wrangler secret put SIGNING_SECRET
+```
+
+### 3. 把網址接回 LINE
+
+部署後會得到一個網址，例如 `https://easy-pay.你的名稱.workers.dev`。
+
+1. LINE Login channel 的 **LIFF** 分頁新增 app：
+   - Size：Tall
+   - Endpoint URL：上面的網址
+   - Scopes：`openid`、`profile`、`chat_message.write`
+2. 把 **LIFF ID** 填進 `wrangler.jsonc`，再執行一次 `npm run deploy`。
+3. LINE Login channel 要從 Developing 改成 **Published**，朋友才能打開網頁。
+4. Messaging API channel 的 Webhook URL 填 `網址/webhook`，按 Verify，成功後開啟 **Use webhook**。
+5. 把 BOT 加進群組，輸入 `說明`。一個群組只能有一個官方帳號。
+
+## 開發
+
+```bash
+npm test
+```
+
+```bash
+npm run typecheck
+```
+
+本機執行：把 `.dev.vars.example` 複製成 `.dev.vars` 並填好，執行 `npm run db:local` 後再執行 `npm run dev`。
+
+程式位置：`src/line`（webhook、LINE API、卡片）、`src/commands`（文字指令）、`src/domain`（活動與報名規則）、`src/api`（網頁用的 API）、`web`（LINE 內開的網頁）、`migrations`（資料庫）。

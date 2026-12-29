@@ -1,0 +1,117 @@
+import { parseTaipei } from "../time";
+import { NAME_SQL } from "./people";
+
+export interface EventRow {
+  id: number;
+  group_id: string;
+  created_by: string;
+  title: string;
+  starts_at: number;
+  location: string | null;
+  capacity: number | null;
+  fee: number | null;
+  note: string | null;
+  status: "open" | "cancelled";
+  /** 已確定參加的總人數，含帶來的朋友 */
+  headcount: number;
+  waiting: number;
+  host: string;
+}
+
+export interface EventInput {
+  title: string;
+  startsAt: number;
+  location: string | null;
+  capacity: number | null;
+  fee: number | null;
+  note: string | null;
+}
+
+const SELECT_EVENT = `
+  SELECT e.id, e.group_id, e.created_by, e.title, e.starts_at, e.location, e.capacity, e.fee, e.note, e.status,
+    (SELECT COALESCE(SUM(1 + guests), 0) FROM signups WHERE event_id = e.id AND status = 'going') AS headcount,
+    (SELECT COALESCE(SUM(1 + guests), 0) FROM signups WHERE event_id = e.id AND status = 'waitlist') AS waiting,
+    ${NAME_SQL} AS host
+  FROM events e JOIN users u ON u.user_id = e.created_by`;
+
+export async function getEvent(db: D1Database, id: number) {
+  return db.prepare(`${SELECT_EVENT} WHERE e.id = ?1`).bind(id).first<EventRow>();
+}
+
+export async function upcomingEvents(db: D1Database, groupId: string, now: number, limit = 10) {
+  const { results } = await db
+    .prepare(`${SELECT_EVENT} WHERE e.group_id = ?1 AND e.status = 'open' AND e.starts_at > ?2 ORDER BY e.starts_at, e.id LIMIT ?3`)
+    .bind(groupId, now, limit)
+    .all<EventRow>();
+  return results;
+}
+
+export type MyEvent = EventRow & { my_status: "going" | "waitlist"; my_guests: number; group_name: string | null };
+
+/** 我報名的、還沒開始的活動；已離開的群組不列出 */
+export async function myUpcomingEvents(db: D1Database, userId: string, now: number, limit = 20) {
+  const { results } = await db
+    .prepare(
+      `SELECT x.*, s.status AS my_status, s.guests AS my_guests, g.name AS group_name
+       FROM (${SELECT_EVENT}) x
+       JOIN signups s ON s.event_id = x.id AND s.user_id = ?1 AND s.status <> 'cancelled'
+       JOIN chat_groups g ON g.group_id = x.group_id AND g.active = 1
+       JOIN group_members m ON m.group_id = x.group_id AND m.user_id = ?1
+       WHERE x.status = 'open' AND x.starts_at > ?2 ORDER BY x.starts_at, x.id LIMIT ?3`,
+    )
+    .bind(userId, now, limit)
+    .all<MyEvent>();
+  return results;
+}
+
+/** 檢查表單內容。回傳字串代表錯誤訊息，直接顯示給使用者。 */
+export function parseEventInput(raw: unknown): EventInput | string {
+  if (typeof raw !== "object" || raw === null) return "資料格式不正確";
+  const r = raw as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const number = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
+
+  const title = text(r.title);
+  if (!title) return "請填活動名稱";
+  if (title.length > 40) return "活動名稱最多 40 個字";
+  const startsAt = parseTaipei(text(r.startsAt));
+  if (startsAt === null) return "請選擇日期和時間";
+  const location = text(r.location);
+  if (location.length > 100) return "地點最多 100 個字";
+  const note = text(r.note);
+  if (note.length > 500) return "備註最多 500 個字";
+  const capacity = number(r.capacity);
+  if (capacity !== null && !(Number.isInteger(capacity) && capacity >= 1 && capacity <= 999)) return "人數上限請填 1 到 999";
+  const fee = number(r.fee);
+  if (fee !== null && !(Number.isInteger(fee) && fee >= 0 && fee <= 1_000_000)) return "費用請填整數，最多 1,000,000 元";
+  return { title, startsAt, location: location || null, capacity, fee, note: note || null };
+}
+
+export async function createEvent(db: D1Database, groupId: string, userId: string, input: EventInput, now: number) {
+  const row = await db
+    .prepare(
+      `INSERT INTO events (group_id, created_by, title, starts_at, location, capacity, fee, note, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id`,
+    )
+    .bind(groupId, userId, input.title, input.startsAt, input.location, input.capacity, input.fee, input.note, now)
+    .first<{ id: number }>();
+  return row!.id;
+}
+
+/** 新的人數上限若低於已報名人數就不更新，回傳 false */
+export async function updateEvent(db: D1Database, id: number, input: EventInput) {
+  const { meta } = await db
+    .prepare(
+      `UPDATE events SET title = ?2, starts_at = ?3, location = ?4, capacity = ?5, fee = ?6, note = ?7
+       WHERE id = ?1 AND status = 'open' AND (?5 IS NULL OR ?5 >=
+         (SELECT COALESCE(SUM(1 + guests), 0) FROM signups WHERE event_id = ?1 AND status = 'going'))`,
+    )
+    .bind(id, input.title, input.startsAt, input.location, input.capacity, input.fee, input.note)
+    .run();
+  return meta.changes > 0;
+}
+
+export async function cancelEvent(db: D1Database, id: number) {
+  const { meta } = await db.prepare("UPDATE events SET status = 'cancelled' WHERE id = ?1 AND status = 'open'").bind(id).run();
+  return meta.changes > 0;
+}
