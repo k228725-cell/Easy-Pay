@@ -1,15 +1,15 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "easy-pay",
-  "main": "src/index.ts",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-08-01",
-  "assets": { "directory": "./dist/web" },
+  "workers_dev": true,
+  "preview_urls": false,
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "easy-pay",
-      // 執行 wrangler d1 create easy-pay 後，換成它印出的 database_id
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "988f2ec1-1c4d-43e2-a8c1-23ab49e118a3",
       "migrations_dir": "migrations"
     }
   ],

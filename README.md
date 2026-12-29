@@ -41,11 +41,13 @@ npm ci
 npx wrangler login
 ```
 
+`wrangler.jsonc` 已填好現有資料庫的 `database_id`。要部署到另一個 Cloudflare 帳號時，先執行這個指令，再換成它印出的 ID：
+
 ```bash
 npx wrangler d1 create easy-pay
 ```
 
-把印出的 `database_id` 填進 `wrangler.jsonc`，並填入 `LINE_LOGIN_CHANNEL_ID`，然後：
+把 LINE Login 的 Channel ID 填進 `wrangler.jsonc` 的 `LINE_LOGIN_CHANNEL_ID`，然後：
 
 ```bash
 npm run db:remote
@@ -95,5 +97,7 @@ npm run typecheck
 ```
 
 本機執行：把 `.dev.vars.example` 複製成 `.dev.vars` 並填好，執行 `npm run db:local` 後再執行 `npm run dev`。
+
+`npm run build` 會把網頁併成單一 `dist/web/index.html`，由 `src/worker.ts` 一起部署；檢查型別和部署前要先建置過。
 
 程式位置：`src/line`（webhook、LINE API、卡片）、`src/commands`（文字指令）、`src/domain`（活動與報名規則）、`src/api`（網頁用的 API）、`web`（LINE 內開的網頁）、`migrations`（資料庫）。
