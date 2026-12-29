@@ -1,3 +1,4 @@
+import { myDues } from "../domain/bill";
 import { type EventRow, getEvent, myUpcomingEvents, upcomingEvents } from "../domain/events";
 import { setNickname } from "../domain/people";
 import { attendees, getSignup, MAX_GUESTS, signUp, withdraw } from "../domain/signup";
@@ -7,17 +8,22 @@ import { countLabel, eventCards, linkCard, menuCard, type Message, myEventCards,
 import type { Command } from "./parse";
 
 export const groupHelp = (title = "EasyPay 指令") =>
-  menuCard(title, "點按鈕就能用。其他聊天內容我不會回應，也不會儲存。", ["開團", "活動", "我的活動"], [
+  menuCard(title, "點按鈕就能用。其他聊天內容我不會回應，也不會儲存。", ["開團", "活動", "我的活動", "拆帳", "我的待繳"], [
     "報名 12 +1：報名 12 號活動，帶 1 位朋友",
     "取消 12：取消報名",
     "名單 12：看誰要去",
+    "拆帳 12：12 號活動的帳",
     "叫我 小明：改自己顯示的名字",
   ]);
 
 export const privateHelp = (title = "EasyPay 指令") =>
-  menuCard(title, "這裡可以看你報名的所有活動。要開團或報名，請把我加進群組，在群組輸入「說明」。", ["我的活動"], [
+  menuCard(title, "這裡可以看你報名的所有活動。要開團或報名，請把我加進群組，在群組輸入「說明」。", ["我的活動", "拆帳", "我的待繳"], [
     "叫我 小明：改自己顯示的名字",
   ]);
+
+const minePage = (env: Env) => liffUrl(env, { p: "mine" });
+const billsCard = (env: Env) =>
+  linkCard("拆帳", "打開後選一場已經開始的活動。由主揪記帳，參加的人可以看自己的部分。", "選活動", minePage(env));
 
 const NOT_FOUND = "找不到這個活動，輸入「活動」看看近期有哪些。";
 
@@ -31,7 +37,12 @@ export async function handleGroupCommand(env: Env, cmd: Command, groupId: string
     case "new":
       return [linkCard("開新活動", "填好時間地點後，回群組就能開始報名。", "填寫活動", liffUrl(env, { p: "new", g }))];
     case "mine":
-      return [linkCard("我的活動", "查看你報名的所有活動。", "打開", liffUrl(env, { p: "mine" }))];
+      return [linkCard("我的活動", "查看你報名的所有活動。", "打開", minePage(env))];
+    case "bills":
+      return [billsCard(env)];
+    case "dues":
+      // 群組裡大家都看得到，所以不寫金額
+      return [linkCard("我的待繳", "查看你要付和要收的錢，只有你自己看得到。", "打開", liffUrl(env, { p: "dues" }))];
     case "nickname":
       return [await rename(env, userId, cmd.name)];
     case "list": {
@@ -46,15 +57,38 @@ export async function handleGroupCommand(env: Env, cmd: Command, groupId: string
   if (cmd.type === "roster") return [text(rosterText(event, await attendees(env.DB, event.id)))];
   if (event.status === "cancelled") return [text(`「${event.title}」已經取消了。`)];
   if (cmd.type === "show") return [eventCards([event], now, detailUrl)];
+  if (cmd.type === "bill") {
+    if (event.starts_at > now) return [text(`「${event.title}」還沒開始，活動開始後才能拆帳。`)];
+    return [linkCard(`拆帳：${event.title}`, "由主揪記帳，參加的人可以看自己的部分。", "打開", liffUrl(env, { p: "bill", e: String(event.id) }))];
+  }
   return [text(cmd.type === "join" ? await join(env, event, userId, cmd.guests, now) : await leave(env, event, userId, now))];
 }
 
 export async function handlePrivateCommand(env: Env, cmd: Command | null, userId: string, now: number): Promise<Message[]> {
   if (cmd?.type === "nickname") return [await rename(env, userId, cmd.name)];
+  if (cmd?.type === "bills") return [billsCard(env)];
+  if (cmd?.type === "dues") return [await duesSummary(env, userId)];
   if (cmd?.type !== "mine") return [privateHelp()];
   const events = await myUpcomingEvents(env.DB, userId, now);
   if (!events.length) return [text("你目前沒有報名任何活動。")];
   return [myEventCards(events, now, (id) => liffUrl(env, { p: "event", e: String(id) }))];
+}
+
+async function duesSummary(env: Env, userId: string): Promise<Message> {
+  const dues = await myDues(env.DB, userId);
+  if (!dues.length) return text("你目前沒有要付或要收的錢。");
+  const line = (label: string, list: typeof dues) =>
+    list.length ? [`${label} ${list.length} 筆，共 ${list.reduce((sum, d) => sum + d.amount, 0).toLocaleString("en-US")} 元`] : [];
+  return linkCard(
+    "我的待繳",
+    [
+      ...line("要付", dues.filter((d) => d.i_pay && !d.paid_at)),
+      ...line("已付、等對方確認", dues.filter((d) => d.i_pay && d.paid_at)),
+      ...line("要收", dues.filter((d) => !d.i_pay)),
+    ].join("\n"),
+    "查看明細",
+    liffUrl(env, { p: "dues" }),
+  );
 }
 
 async function rename(env: Env, userId: string, name: string) {

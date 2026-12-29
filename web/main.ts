@@ -1,3 +1,6 @@
+import { billPage, duesPage } from "./bill";
+import { call, errorLine, field, h, run, show, signIn } from "./ui";
+
 interface Liff {
   init(config: { liffId: string }): Promise<void>;
   isLoggedIn(): boolean;
@@ -12,7 +15,7 @@ declare const liff: Liff;
 interface EventDetail {
   id: number; title: string; when: string; startsAt: string; location: string | null; capacity: number | null;
   fee: number | null; note: string | null; host: string; headcount: number; waiting: number;
-  cancelled: boolean; started: boolean; canEdit: boolean; maxGuests: number;
+  cancelled: boolean; started: boolean; canEdit: boolean; canCancel: boolean; canBill: boolean; maxGuests: number;
   mine: { guests: number; status: "going" | "waitlist" } | null;
   people: { name: string; status: "going" | "waitlist" }[];
 }
@@ -20,57 +23,8 @@ interface MyEvent {
   id: number; title: string; when: string; location: string | null; group: string | null;
   status: "going" | "waitlist"; guests: number;
 }
-
-const app = document.getElementById("app")!;
-let session = "";
-
-type Child = Node | string | null | false;
-/** 建立元素。文字一律走 textContent，使用者輸入的內容不會被當成 HTML。 */
-function h<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> = {},
-  ...children: Child[]
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  Object.assign(el, props);
-  el.append(...present(children));
-  return el;
-}
-
-const present = (children: Child[]) => children.filter((c): c is Node | string => c !== null && c !== false);
-
-const show = (...children: Child[]) => {
-  app.replaceChildren(...present(children));
-  scrollTo(0, 0);
-};
-
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    headers: { "Content-Type": "application/json", ...(session && { Authorization: `Bearer ${session}` }) },
-    ...(body !== undefined && { body: JSON.stringify(body) }),
-  }).catch(() => {
-    throw new Error("連不上網路，請檢查連線後再試。");
-  });
-  const data = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new Error(data.error ?? "系統忙碌中，請稍後再試。");
-  return data as T;
-}
-
-const errorLine = () => h("p", { className: "error", role: "alert", hidden: true });
-
-/** 執行期間鎖住按鈕，避免連點送出兩次；失敗時顯示原因 */
-async function run(button: HTMLButtonElement, error: HTMLElement, task: () => Promise<void>) {
-  button.disabled = true;
-  error.hidden = true;
-  try {
-    await task();
-  } catch (e) {
-    error.textContent = (e as Error).message;
-    error.hidden = false;
-  } finally {
-    button.disabled = false;
-  }
+interface PastEvent {
+  id: number; title: string; when: string; host: boolean; canBill: boolean; bill: "none" | "open" | "settled";
 }
 
 /** 從群組打開時，代替使用者在群組送出指令，讓 BOT 用免費回覆貼出卡片 */
@@ -90,8 +44,6 @@ function eventForm(heading: string, submitLabel: string, initial: Partial<EventD
     Object.assign(el, { name, autocomplete: "off", ...props });
     return el;
   };
-  const field = (label: string, control: HTMLElement, hint?: string) =>
-    h("label", {}, h("span", {}, label, hint ? h("span", { className: "hint" }, `　${hint}`) : null), control);
   const error = errorLine();
   const button = h("button", { className: "primary", type: "submit" }, submitLabel);
   const form = h("form", { className: "card", noValidate: true },
@@ -170,16 +122,19 @@ function renderEvent(e: EventDetail, message?: string) {
       h("dt", {}, "主揪"), h("dd", {}, e.host),
       ...(e.note ? [h("dt", {}, "備註"), h("dd", {}, e.note)] : []))),
     error,
+    e.canBill && h("a", { className: "button primary", href: `?p=bill&e=${e.id}` }, "拆帳"),
     open && h("div", { className: "card" }, h("div", { className: "stepper" }, minus, count, plus), save, e.mine ? leave : null),
     h("div", { className: "card" },
       h("div", {}, h("h2", {}, `參加 ${e.headcount}${capacity} 人`), going.length ? h("ol", {}, ...going) : h("p", { className: "muted" }, "還沒有人報名")),
       waiting.length > 0 && h("div", {}, h("h2", {}, `候補 ${e.waiting} 人`), h("ol", {}, ...waiting))),
-    e.canEdit && h("div", { className: "two" }, h("button", { type: "button", onclick: edit }, "修改活動"), cancel),
+    e.canEdit && h("div", { className: "two" }, h("button", { type: "button", onclick: edit }, "修改活動"), e.canCancel && cancel),
   );
 }
 
 async function myEventsPage() {
-  const { events } = await call<{ events: MyEvent[] }>("GET", "/me/events");
+  const { events, past } = await call<{ events: MyEvent[]; past: PastEvent[] }>("GET", "/me/events");
+  const billLabel = (e: PastEvent) =>
+    e.bill === "settled" ? "已結算" : e.bill === "open" ? "記帳中" : e.host ? "還沒拆帳，點進去開始" : "還沒拆帳";
   show(
     h("h1", {}, "我的活動"),
     ...(events.length
@@ -189,6 +144,12 @@ async function myEventsPage() {
           h("p", { className: "muted" }, [e.location, e.group].filter(Boolean).join("・")),
           h("p", { className: "muted" }, (e.status === "going" ? "已報名" : "候補中") + (e.guests ? `，帶 ${e.guests} 位朋友` : ""))))
       : [h("p", { className: "muted" }, "你目前沒有報名任何活動。到群組輸入「活動」看看近期有哪些。")]),
+    h("a", { className: "button", href: "?p=dues" }, "我的待繳"),
+    past.length > 0 && h("h2", { className: "section" }, "最近 90 天"),
+    ...past.map((e) => h("a", { className: "card", href: `?p=${e.canBill ? "bill" : "event"}&e=${e.id}` },
+      h("h2", {}, e.title),
+      h("p", {}, e.when),
+      h("p", { className: "muted" }, (e.host ? "你是主揪・" : "") + billLabel(e)))),
   );
 }
 
@@ -197,7 +158,7 @@ async function start() {
   if (typeof liff === "undefined") throw new Error("連不上 LINE，請檢查網路後再試。");
   await liff.init({ liffId });
   if (!liff.isLoggedIn()) return liff.login({ redirectUri: location.href });
-  session = (await call<{ token: string }>("POST", "/session", { idToken: liff.getIDToken() })).token;
+  signIn((await call<{ token: string }>("POST", "/session", { idToken: liff.getIDToken() })).token);
 
   // LIFF 初始化完成後，網址才會帶上原本的參數
   const params = new URLSearchParams(location.search);
@@ -209,6 +170,8 @@ async function start() {
     if (g) await call("POST", "/group", { g });
     return renderEvent(await call<EventDetail>("GET", `/events/${eventId}`));
   }
+  if (params.get("p") === "bill" && eventId) return billPage(eventId);
+  if (params.get("p") === "dues") return duesPage();
   return myEventsPage();
 }
 

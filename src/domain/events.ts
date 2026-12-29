@@ -64,6 +64,30 @@ export async function myUpcomingEvents(db: D1Database, userId: string, now: numb
   return results;
 }
 
+export type PastEvent = EventRow & { billed: number; settled_at: number | null; in_bill: number };
+
+const PAST_WINDOW = 90 * 24 * 60 * 60 * 1000;
+
+/** 最近 90 天結束、我主揪或參加過的活動。上了帳的離開群組也看得到。 */
+export async function myPastEvents(db: D1Database, userId: string, now: number, limit = 20) {
+  const { results } = await db
+    .prepare(
+      `SELECT y.* FROM (
+         SELECT x.*, b.event_id IS NOT NULL AS billed, b.settled_at,
+           EXISTS (SELECT 1 FROM bill_people p WHERE p.event_id = x.id AND p.user_id = ?1) AS in_bill
+         FROM (${SELECT_EVENT}) x LEFT JOIN bills b ON b.event_id = x.id
+         WHERE x.status = 'open' AND x.starts_at <= ?2 AND x.starts_at > ?3) y
+       WHERE y.created_by = ?1 OR y.in_bill OR (
+         EXISTS (SELECT 1 FROM signups s WHERE s.event_id = y.id AND s.user_id = ?1 AND s.status = 'going')
+         AND EXISTS (SELECT 1 FROM group_members m JOIN chat_groups g USING (group_id)
+                     WHERE m.group_id = y.group_id AND m.user_id = ?1 AND g.active = 1))
+       ORDER BY y.starts_at DESC, y.id DESC LIMIT ?4`,
+    )
+    .bind(userId, now, now - PAST_WINDOW, limit)
+    .all<PastEvent>();
+  return results;
+}
+
 /** 檢查表單內容。回傳字串代表錯誤訊息，直接顯示給使用者。 */
 export function parseEventInput(raw: unknown): EventInput | string {
   if (typeof raw !== "object" || raw === null) return "資料格式不正確";
@@ -111,7 +135,11 @@ export async function updateEvent(db: D1Database, id: number, input: EventInput)
   return meta.changes > 0;
 }
 
+/** 已經開帳的活動不能取消，不然帳會跟著不見 */
 export async function cancelEvent(db: D1Database, id: number) {
-  const { meta } = await db.prepare("UPDATE events SET status = 'cancelled' WHERE id = ?1 AND status = 'open'").bind(id).run();
+  const { meta } = await db
+    .prepare("UPDATE events SET status = 'cancelled' WHERE id = ?1 AND status = 'open' AND NOT EXISTS (SELECT 1 FROM bills WHERE event_id = ?1)")
+    .bind(id)
+    .run();
   return meta.changes > 0;
 }

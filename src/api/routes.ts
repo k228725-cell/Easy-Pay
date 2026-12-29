@@ -1,27 +1,19 @@
-import { type Context, Hono } from "hono";
+import { Hono } from "hono";
 import { readToken, signToken } from "../crypto";
-import { cancelEvent, createEvent, type EventRow, getEvent, myUpcomingEvents, parseEventInput, updateEvent } from "../domain/events";
+import { loadBill } from "../domain/bill";
+import { cancelEvent, createEvent, type EventRow, getEvent, myPastEvents, myUpcomingEvents, parseEventInput, updateEvent } from "../domain/events";
 import { addNotice } from "../domain/notices";
 import { admitByLink, isMember, saveUser } from "../domain/people";
 import { attendees, getSignup, MAX_GUESTS, promoteWaitlist, signUp, withdraw } from "../domain/signup";
-import type { Env } from "../env";
 import { verifyIdToken } from "../line/client";
 import { party, promotedText } from "../line/messages";
 import { formatTaipei, toTaipeiInput } from "../time";
+import { bill } from "./bill";
+import { type App, body, type Ctx, fail } from "./http";
 
 const SESSION_TTL = 12 * 60 * 60 * 1000;
 
-type App = { Bindings: Env; Variables: { userId: string } };
-type Ctx = Context<App>;
-
 export const api = new Hono<App>();
-
-const fail = (c: Ctx, status: 400 | 401 | 403 | 404 | 409, error: string) => c.json({ error }, status);
-
-async function body(c: Ctx): Promise<Record<string, unknown>> {
-  const value: unknown = await c.req.json().catch(() => null);
-  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
-}
 
 api.get("/config", (c) => c.json({ liffId: c.env.LIFF_ID }));
 
@@ -43,6 +35,8 @@ api.use("*", async (c, next) => {
   await next();
 });
 
+api.route("/", bill);
+
 /** 用群組連結裡的代碼換取群組身分。回傳 groupId，或 null 代表不能進。 */
 async function admit(c: Ctx, token: unknown) {
   const groupId = typeof token === "string" ? await readToken(c.env.SIGNING_SECRET, "group", token, Date.now()) : null;
@@ -63,6 +57,9 @@ async function eventJson(c: Ctx, event: EventRow) {
   const now = Date.now();
   const mine = await getSignup(c.env.DB, event.id, userId);
   const people = await attendees(c.env.DB, event.id);
+  const started = event.starts_at <= now;
+  const book = started ? await loadBill(c.env.DB, event.id) : null;
+  const isHost = event.created_by === userId;
   return {
     id: event.id,
     title: event.title,
@@ -76,8 +73,11 @@ async function eventJson(c: Ctx, event: EventRow) {
     headcount: event.headcount,
     waiting: event.waiting,
     cancelled: event.status === "cancelled",
-    started: event.starts_at <= now,
-    canEdit: event.created_by === userId && event.status === "open",
+    started,
+    canEdit: isHost && event.status === "open",
+    canCancel: isHost && event.status === "open" && !book,
+    // 主揪，或在帳上的人，才看得到拆帳入口
+    canBill: started && event.status === "open" && (isHost || !!book?.people.some((p) => p.user_id === userId)),
     mine,
     maxGuests: MAX_GUESTS,
     // 不對外提供 LINE userId
@@ -95,7 +95,14 @@ api.post("/group", async (c) => {
 api.get("/me/events", async (c) => {
   const now = Date.now();
   const events = await myUpcomingEvents(c.env.DB, c.get("userId"), now);
+  const past = await myPastEvents(c.env.DB, c.get("userId"), now);
   return c.json({
+    past: past.map((e) => ({
+      id: e.id, title: e.title, when: formatTaipei(e.starts_at, now),
+      host: e.created_by === c.get("userId"),
+      canBill: e.created_by === c.get("userId") || !!e.in_bill,
+      bill: !e.billed ? "none" : e.settled_at ? "settled" : "open",
+    })),
     events: events.map((e) => ({
       id: e.id, title: e.title, when: formatTaipei(e.starts_at, now), location: e.location,
       group: e.group_name, status: e.my_status, guests: e.my_guests,
@@ -129,6 +136,7 @@ api.put("/events/:id", async (c) => {
   if (typeof input === "string") return fail(c, 400, input);
   const now = Date.now();
   if (input.startsAt !== event.starts_at && input.startsAt <= now) return fail(c, 400, "活動時間要晚於現在");
+  if (input.startsAt > now && (await loadBill(c.env.DB, event.id))) return fail(c, 409, "已經開始拆帳，不能把活動改到未來。");
   if (!(await updateEvent(c.env.DB, event.id, input))) return fail(c, 409, "人數上限不能低於目前已報名的人數。");
 
   if (input.startsAt !== event.starts_at || input.location !== event.location) {
@@ -147,6 +155,8 @@ api.post("/events/:id/cancel", async (c) => {
   if (await cancelEvent(c.env.DB, event.id)) {
     const now = Date.now();
     await addNotice(c.env.DB, event.group_id, `「${event.title}」（${formatTaipei(event.starts_at, now)}）已由主揪取消。`, now);
+  } else if (event.status === "open") {
+    return fail(c, 409, "已經開始拆帳，不能取消活動。");
   }
   return c.json(await eventJson(c, (await getEvent(c.env.DB, event.id))!));
 });

@@ -16,7 +16,7 @@ export const line = {
 export async function reset() {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
   await env.DB.batch(
-    ["group_notices", "signups", "events", "group_members", "chat_groups", "users", "webhook_events"].map((t) =>
+    ["transfers", "expenses", "bill_people", "bills", "group_notices", "signups", "events", "group_members", "chat_groups", "users", "webhook_events"].map((t) =>
       env.DB.prepare(`DELETE FROM ${t}`),
     ),
   );
