@@ -100,6 +100,26 @@ export function linkCard(title: string, description: string, label: string, uri:
   };
 }
 
+/** 指令選單。按鈕會替使用者送出指令，不用自己打字；lines 是需要帶編號、只能打字的指令。 */
+export function menuCard(title: string, intro: string, commands: string[], lines: string[]): Message {
+  return {
+    type: "flex", altText: title,
+    contents: {
+      type: "bubble",
+      body: {
+        type: "box", layout: "vertical", spacing: "md",
+        contents: [
+          { type: "text", text: title, weight: "bold", size: "lg", wrap: true },
+          { type: "text", text: intro, size: "sm", color: MUTED, wrap: true },
+          ...commands.map((c, i) => sendText(c, c, i === 0 ? "primary" : "secondary")),
+          ...(lines.length ? [{ type: "separator" }] : []),
+          ...lines.map((line) => ({ type: "text", text: line, size: "sm", wrap: true })),
+        ],
+      },
+    },
+  };
+}
+
 export function rosterText(e: EventRow, people: Attendee[]): string {
   const list = (status: Attendee["status"]) => people.filter((p) => p.status === status).map((p, i) => `${i + 1}. ${party(p)}`);
   const going = list("going");

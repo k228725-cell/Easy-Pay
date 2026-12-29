@@ -58,6 +58,17 @@ it("卡片按鈕送出的是 BOT 看得懂的文字指令", async () => {
   expect(buttons).toEqual([`"text":"報名 ${id}"`, `"text":"報名 ${id} +1"`, `"text":"取消 ${id}"`]);
 });
 
+it("說明選單的每個按鈕都是有效指令，進群組時也會附上", async () => {
+  await webhook([{ ...groupMessage(undefined, ""), type: "join" }]);
+  const [welcome] = line.replies[0]!.messages;
+  const [help] = await say("Ua", "說明");
+  for (const card of [welcome, help]) {
+    const commands = [...JSON.stringify(card).matchAll(/"type":"message","label":"[^"]+","text":"([^"]+)"/g)].map((m) => m[1]!);
+    expect(commands).toEqual(["開團", "活動", "我的活動"]);
+  }
+  for (const command of ["開團", "活動", "我的活動"]) expect(await say("Ua", command)).toHaveLength(1);
+});
+
 it("看不到也不能報名別的群組的活動", async () => {
   const id = await openEvent({}, "G2");
   expect((await say("Ub", `報名 ${id}`, "G1"))[0].text).toContain("找不到");

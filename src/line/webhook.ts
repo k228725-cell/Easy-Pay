@@ -1,4 +1,4 @@
-import { GROUP_HELP, handleGroupCommand, handlePrivateCommand, PRIVATE_HELP } from "../commands/handle";
+import { groupHelp, handleGroupCommand, handlePrivateCommand, privateHelp } from "../commands/handle";
 import { parseCommand } from "../commands/parse";
 import { claimNotices, releaseNotices } from "../domain/notices";
 import { deactivateGroup, ensureGroup, removeMember, saveUser, touchMember } from "../domain/people";
@@ -50,7 +50,7 @@ async function handleEvent(env: Env, event: LineEvent, now: number) {
   if (type !== "user" || !userId || !event.replyToken) return;
   if (event.type === "follow") {
     await saveUser(env.DB, userId, (await getProfile(env, userId))?.displayName ?? null, now);
-    await reply(env, event.replyToken, [text(`嗨！我可以幫你和朋友揪團、報名活動。\n\n${PRIVATE_HELP}`)]);
+    await reply(env, event.replyToken, [privateHelp("嗨！我是揪團小幫手")]);
   } else if (isText) {
     // 確保「叫我 ○○」有資料可以更新
     await saveUser(env.DB, userId, null, now);
@@ -62,7 +62,7 @@ async function handleGroupEvent(env: Env, event: LineEvent, groupId: string, use
   switch (event.type) {
     case "join":
       await ensureGroup(env, groupId, now);
-      if (event.replyToken) await reply(env, event.replyToken, [text(`大家好！我可以幫忙揪團和管理報名。\n\n${GROUP_HELP}`)]);
+      if (event.replyToken) await reply(env, event.replyToken, [groupHelp("大家好！我是揪團小幫手")]);
       return;
     case "leave":
       return deactivateGroup(env.DB, groupId);

@@ -3,22 +3,21 @@ import { setNickname } from "../domain/people";
 import { attendees, getSignup, MAX_GUESTS, signUp, withdraw } from "../domain/signup";
 import type { Env } from "../env";
 import { groupToken, liffUrl } from "../links";
-import { countLabel, eventCards, linkCard, type Message, myEventCards, promotedText, rosterText, text } from "../line/messages";
+import { countLabel, eventCards, linkCard, menuCard, type Message, myEventCards, promotedText, rosterText, text } from "../line/messages";
 import type { Command } from "./parse";
 
-export const GROUP_HELP = [
-  "可以在群組輸入：",
-  "・開團：建立新活動",
-  "・活動：看近期活動並報名",
-  "・報名 12 +1：報名 12 號活動，帶 1 位朋友",
-  "・取消 12：取消報名",
-  "・名單 12：看誰要去",
-  "・叫我 小明：改自己顯示的名字",
-  "",
-  "其他聊天內容我不會回應，也不會儲存。",
-].join("\n");
+export const groupHelp = (title = "EasyPay 指令") =>
+  menuCard(title, "點按鈕就能用。其他聊天內容我不會回應，也不會儲存。", ["開團", "活動", "我的活動"], [
+    "報名 12 +1：報名 12 號活動，帶 1 位朋友",
+    "取消 12：取消報名",
+    "名單 12：看誰要去",
+    "叫我 小明：改自己顯示的名字",
+  ]);
 
-export const PRIVATE_HELP = "私訊我「我的活動」，可以看你報名的所有活動。\n要開團或報名，請把我加進群組，在群組輸入「說明」。";
+export const privateHelp = (title = "EasyPay 指令") =>
+  menuCard(title, "這裡可以看你報名的所有活動。要開團或報名，請把我加進群組，在群組輸入「說明」。", ["我的活動"], [
+    "叫我 小明：改自己顯示的名字",
+  ]);
 
 const NOT_FOUND = "找不到這個活動，輸入「活動」看看近期有哪些。";
 
@@ -28,7 +27,7 @@ export async function handleGroupCommand(env: Env, cmd: Command, groupId: string
 
   switch (cmd.type) {
     case "help":
-      return [text(GROUP_HELP)];
+      return [groupHelp()];
     case "new":
       return [linkCard("開新活動", "填好時間地點後，回群組就能開始報名。", "填寫活動", liffUrl(env, { p: "new", g }))];
     case "mine":
@@ -52,7 +51,7 @@ export async function handleGroupCommand(env: Env, cmd: Command, groupId: string
 
 export async function handlePrivateCommand(env: Env, cmd: Command | null, userId: string, now: number): Promise<Message[]> {
   if (cmd?.type === "nickname") return [await rename(env, userId, cmd.name)];
-  if (cmd?.type !== "mine") return [text(PRIVATE_HELP)];
+  if (cmd?.type !== "mine") return [privateHelp()];
   const events = await myUpcomingEvents(env.DB, userId, now);
   if (!events.length) return [text("你目前沒有報名任何活動。")];
   return [myEventCards(events, now, (id) => liffUrl(env, { p: "event", e: String(id) }))];
