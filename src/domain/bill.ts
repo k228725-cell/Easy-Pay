@@ -45,25 +45,31 @@ export const MAX_AMOUNT = 1_000_000;
 /** SQL 片段：帳上的名字。p 是 bill_people、u 是 users 的別名。 */
 const personName = (p: string, u: string) => `COALESCE(${p}.name, ${u}.nickname, ${u}.display_name, 'LINE 用戶')`;
 
-export async function loadBill(db: D1Database, eventId: number): Promise<Bill | null> {
+export const loadBill = async (db: D1Database, eventId: number) => (await loadBills(db, [eventId])).get(eventId) ?? null;
+
+/** 一次讀多場的帳。每場分開讀會很快用完 D1 單次請求的查詢次數。 */
+export async function loadBills(db: D1Database, eventIds: number[]) {
+  const loaded = new Map<number, Bill>();
+  if (!eventIds.length) return loaded;
+  const ids = JSON.stringify(eventIds);
+  const wanted = "event_id IN (SELECT value FROM json_each(?1))";
   // 放在同一個 batch，讀到的是同一個時間點的資料
   const [bills, people, expenses, transfers] = await db.batch<any>([
-    db.prepare("SELECT settled_at, version FROM bills WHERE event_id = ?1").bind(eventId),
+    db.prepare(`SELECT event_id, settled_at, version FROM bills WHERE ${wanted}`).bind(ids),
     db.prepare(
-      `SELECT p.id, p.user_id, p.guests, ${personName("p", "u")} AS name
-       FROM bill_people p LEFT JOIN users u ON u.user_id = p.user_id WHERE p.event_id = ?1 ORDER BY p.id`,
-    ).bind(eventId),
-    db.prepare("SELECT id, title, amount, payer_id, split, shares FROM expenses WHERE event_id = ?1 ORDER BY id").bind(eventId),
-    db.prepare("SELECT id, from_id, to_id, amount, paid_at, received_at FROM transfers WHERE event_id = ?1 ORDER BY id").bind(eventId),
+      `SELECT p.event_id, p.id, p.user_id, p.guests, ${personName("p", "u")} AS name
+       FROM bill_people p LEFT JOIN users u ON u.user_id = p.user_id WHERE p.${wanted} ORDER BY p.id`,
+    ).bind(ids),
+    db.prepare(`SELECT event_id, id, title, amount, payer_id, split, shares FROM expenses WHERE ${wanted} ORDER BY id`).bind(ids),
+    db.prepare(`SELECT event_id, id, from_id, to_id, amount, paid_at, received_at FROM transfers WHERE ${wanted} ORDER BY id`).bind(ids),
   ]);
-  const bill = bills!.results[0] as { settled_at: number | null; version: number } | undefined;
-  if (!bill) return null;
-  return {
-    eventId, settledAt: bill.settled_at, version: bill.version,
-    people: people!.results,
-    expenses: expenses!.results.map((e) => ({ ...e, shares: JSON.parse(e.shares) })),
-    transfers: transfers!.results,
-  };
+  for (const b of bills!.results) {
+    loaded.set(b.event_id, { eventId: b.event_id, settledAt: b.settled_at, version: b.version, people: [], expenses: [], transfers: [] });
+  }
+  for (const p of people!.results) loaded.get(p.event_id)!.people.push(p);
+  for (const e of expenses!.results) loaded.get(e.event_id)!.expenses.push({ ...e, shares: JSON.parse(e.shares) });
+  for (const t of transfers!.results) loaded.get(t.event_id)!.transfers.push(t);
+  return loaded;
 }
 
 /** 開帳，並把已確定參加的人帶進名單。已經開過帳就回傳 false，名單不變。 */

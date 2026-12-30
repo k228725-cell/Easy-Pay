@@ -1,5 +1,7 @@
 const app = document.getElementById("app")!;
 let session = "";
+/** 換頁就加 1，用來丟掉上一頁還沒回來的資料 */
+let visit = 0;
 export const signIn = (token: string) => void (session = token);
 
 export type Child = Node | string | null | false;
@@ -17,20 +19,30 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 
 const present = (children: Child[]) => children.filter((c): c is Node | string => c !== null && c !== false);
 
+export function leavePage() {
+  visit++;
+  app.ariaBusy = "true";
+}
+
 export const show = (...children: Child[]) => {
+  app.ariaBusy = "false";
   app.replaceChildren(...present(children));
   scrollTo(0, 0);
 };
 
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const from = visit;
   const res = await fetch(`/api${path}`, {
     method,
     headers: { "Content-Type": "application/json", ...(session && { Authorization: `Bearer ${session}` }) },
     ...(body !== undefined && { body: JSON.stringify(body) }),
   }).catch(() => {
+    if (from !== visit) return new Promise<never>(() => {});
     throw new Error("連不上網路，請檢查連線後再試。");
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string };
+  // 使用者已經換頁：不再往下執行，才不會蓋掉新的畫面
+  if (from !== visit) return new Promise(() => {});
   if (!res.ok) throw new Error(data.error ?? "系統忙碌中，請稍後再試。");
   return data as T;
 }
@@ -53,5 +65,7 @@ export async function run(button: HTMLButtonElement, error: HTMLElement, task: (
 
 export const field = (label: string, control: HTMLElement, hint?: string) =>
   h("label", {}, h("span", {}, label, hint ? h("span", { className: "hint" }, `　${hint}`) : null), control);
+
+export const notice = (message?: string) => (message ? h("p", { className: "message", role: "status" }, message) : null);
 
 export const money = (n: number) => `${n.toLocaleString("en-US")} 元`;
