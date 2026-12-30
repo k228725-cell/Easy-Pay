@@ -8,7 +8,7 @@ import { countLabel, eventCards, linkCard, menuCard, type Message, myEventCards,
 import type { Command } from "./parse";
 
 export const groupHelp = (title = "EasyPay 指令") =>
-  menuCard(title, "點按鈕就能用。其他聊天內容我不會回應，也不會儲存。", ["開團", "活動", "我的活動", "拆帳", "我的待繳"], [
+  menuCard(title, "點按鈕就能用。其他聊天內容我不會回應，也不會儲存。", ["開團", "活動", "行事曆", "我的活動", "拆帳", "我的待繳"], [
     "報名 12 +1：報名 12 號活動，帶 1 位朋友",
     "取消 12：取消報名",
     "名單 12：看誰要去",
@@ -17,13 +17,16 @@ export const groupHelp = (title = "EasyPay 指令") =>
   ]);
 
 export const privateHelp = (title = "EasyPay 指令") =>
-  menuCard(title, "這裡可以看你報名的所有活動。要開團或報名，請把我加進群組，在群組輸入「說明」。", ["我的活動", "拆帳", "我的待繳"], [
+  menuCard(title, "這裡可以看你報名的所有活動。要開團或報名，請把我加進群組，在群組輸入「說明」。", ["行事曆", "我的活動", "拆帳", "我的待繳"], [
     "叫我 小明：改自己顯示的名字",
   ]);
 
 const minePage = (env: Env) => liffUrl(env, { p: "mine" });
 const billsCard = (env: Env) =>
   linkCard("拆帳", "打開後選一場已經開始的活動。由主揪記帳，參加的人可以看自己的部分。", "選活動", minePage(env));
+
+const calendarCard = (env: Env, params: Record<string, string> = {}) =>
+  linkCard("行事曆", "用月曆看你所有群組的活動。", "打開", liffUrl(env, { p: "calendar", ...params }));
 
 const NOT_FOUND = "找不到這個活動，輸入「活動」看看近期有哪些。";
 
@@ -38,6 +41,9 @@ export async function handleGroupCommand(env: Env, cmd: Command, groupId: string
       return [linkCard("開新活動", "填好時間地點後，回群組就能開始報名。", "填寫活動", liffUrl(env, { p: "new", g }))];
     case "mine":
       return [linkCard("我的活動", "查看你報名的所有活動。", "打開", minePage(env))];
+    case "calendar":
+      // 帶著群組代碼，還沒跟 BOT 互動過的成員打開也看得到這個群組
+      return [calendarCard(env, { g })];
     case "bills":
       return [billsCard(env)];
     case "dues":
@@ -66,6 +72,7 @@ export async function handleGroupCommand(env: Env, cmd: Command, groupId: string
 
 export async function handlePrivateCommand(env: Env, cmd: Command | null, userId: string, now: number): Promise<Message[]> {
   if (cmd?.type === "nickname") return [await rename(env, userId, cmd.name)];
+  if (cmd?.type === "calendar") return [calendarCard(env)];
   if (cmd?.type === "bills") return [billsCard(env)];
   if (cmd?.type === "dues") return [await duesSummary(env, userId)];
   if (cmd?.type !== "mine") return [privateHelp()];

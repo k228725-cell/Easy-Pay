@@ -1,5 +1,5 @@
 export type Command =
-  | { type: "help" | "new" | "list" | "mine" | "bills" | "dues" }
+  | { type: "help" | "new" | "list" | "mine" | "calendar" | "bills" | "dues" }
   | { type: "show" | "roster" | "leave" | "bill"; id: number }
   | { type: "join"; id: number; guests: number | null }
   | { type: "nickname"; name: string };
@@ -15,6 +15,7 @@ export function parseCommand(raw: string): Command | null {
     case "開團": return { type: "new" };
     case "活動": return { type: "list" };
     case "我的活動": return { type: "mine" };
+    case "行事曆": return { type: "calendar" };
     case "拆帳": return { type: "bills" };
     case "我的待繳": return { type: "dues" };
   }

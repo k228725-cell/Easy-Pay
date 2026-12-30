@@ -1,13 +1,13 @@
 import { Hono } from "hono";
 import { readToken, signToken } from "../crypto";
 import { loadBill } from "../domain/bill";
-import { cancelEvent, createEvent, type EventRow, getEvent, myPastEvents, myUpcomingEvents, parseEventInput, updateEvent } from "../domain/events";
+import { calendarEvents, cancelEvent, createEvent, type EventRow, getEvent, myPastEvents, myUpcomingEvents, parseEventInput, updateEvent } from "../domain/events";
 import { addNotice } from "../domain/notices";
 import { admitByLink, isMember, saveUser } from "../domain/people";
 import { attendees, getSignup, MAX_GUESTS, promoteWaitlist, signUp, withdraw } from "../domain/signup";
 import { verifyIdToken } from "../line/client";
 import { party, promotedText } from "../line/messages";
-import { formatTaipei, toTaipeiInput } from "../time";
+import { formatTaipei, monthInfo, toTaipeiInput } from "../time";
 import { bill } from "./bill";
 import { type App, body, type Ctx, fail } from "./http";
 
@@ -106,6 +106,25 @@ api.get("/me/events", async (c) => {
     events: events.map((e) => ({
       id: e.id, title: e.title, when: formatTaipei(e.starts_at, now), location: e.location,
       group: e.group_name, status: e.my_status, guests: e.my_guests,
+    })),
+  });
+});
+
+/** 沒指定月份就給這個月。日期都用台北時間算好，手機在別的時區也不會差一天。 */
+api.get("/calendar", async (c) => {
+  const now = Date.now();
+  const today = toTaipeiInput(now).slice(0, 10);
+  const month = c.req.query("month") ?? today.slice(0, 7);
+  const info = monthInfo(month);
+  if (!info) return fail(c, 400, "月份不正確");
+  const userId = c.get("userId");
+  const events = await calendarEvents(c.env.DB, userId, info.start, info.end);
+  return c.json({
+    month, today, prev: info.prev, next: info.next, firstWeekday: info.firstWeekday, days: info.days,
+    events: events.map((e) => ({
+      id: e.id, title: e.title, day: Number(toTaipeiInput(e.starts_at).slice(8, 10)), when: formatTaipei(e.starts_at, now),
+      location: e.location, group: e.group_name, headcount: e.headcount, capacity: e.capacity,
+      started: e.starts_at <= now, host: e.created_by === userId, mine: e.my_status,
     })),
   });
 });

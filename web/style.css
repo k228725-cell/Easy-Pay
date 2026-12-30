@@ -73,3 +73,18 @@ a.rowlink { color: inherit; text-decoration: none; padding: 6px 0; }
 .people:empty { display: none; }
 label.inline { grid-template-columns: 1fr 7rem; align-items: center; gap: 12px; font-weight: 400; overflow-wrap: anywhere; min-height: 48px; }
 input[type="checkbox"] { appearance: auto; width: 24px; min-height: 24px; height: 24px; justify-self: end; accent-color: var(--accent); }
+.month { display: grid; grid-template-columns: 48px 1fr 48px; align-items: center; text-align: center; }
+.month button { padding: 0; font-size: 1.25rem; }
+.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
+.days button { padding: 4px 0; min-height: 48px; display: grid; align-content: center; justify-items: center; gap: 4px; border-color: transparent; font-weight: 400; line-height: 1.2; }
+.days button[aria-current] { border-color: var(--line); font-weight: 700; }
+.days button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+/* 沒活動的日子也佔一樣高，數字才會對齊 */
+.dots { display: flex; gap: 3px; height: 7px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.dot.mine { background: var(--accent); border-color: var(--accent); }
+[aria-pressed="true"] .dot { border-color: var(--on-accent); }
+[aria-pressed="true"] .dot.mine { background: var(--on-accent); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.list { display: grid; gap: 16px; }

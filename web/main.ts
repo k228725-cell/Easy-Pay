@@ -1,4 +1,5 @@
 import { billPage, duesPage } from "./bill";
+import { calendarPage } from "./calendar";
 import { call, errorLine, field, h, run, show, signIn } from "./ui";
 
 interface Liff {
@@ -144,7 +145,9 @@ async function myEventsPage() {
           h("p", { className: "muted" }, [e.location, e.group].filter(Boolean).join("・")),
           h("p", { className: "muted" }, (e.status === "going" ? "已報名" : "候補中") + (e.guests ? `，帶 ${e.guests} 位朋友` : ""))))
       : [h("p", { className: "muted" }, "你目前沒有報名任何活動。到群組輸入「活動」看看近期有哪些。")]),
-    h("a", { className: "button", href: "?p=dues" }, "我的待繳"),
+    h("div", { className: "two" },
+      h("a", { className: "button", href: "?p=calendar" }, "行事曆"),
+      h("a", { className: "button", href: "?p=dues" }, "我的待繳")),
     past.length > 0 && h("h2", { className: "section" }, "最近 90 天"),
     ...past.map((e) => h("a", { className: "card", href: `?p=${e.canBill ? "bill" : "event"}&e=${e.id}` },
       h("h2", {}, e.title),
@@ -169,6 +172,11 @@ async function start() {
     // 第一次從群組連結進來的人，先確認群組身分
     if (g) await call("POST", "/group", { g });
     return renderEvent(await call<EventDetail>("GET", `/events/${eventId}`));
+  }
+  if (params.get("p") === "calendar") {
+    // 連結過期也沒關係，還是可以看自己其他群組的活動
+    if (g) await call("POST", "/group", { g }).catch(() => {});
+    return calendarPage(params.get("m"), Number(params.get("d")));
   }
   if (params.get("p") === "bill" && eventId) return billPage(eventId);
   if (params.get("p") === "dues") return duesPage();

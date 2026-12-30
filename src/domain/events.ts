@@ -64,6 +64,25 @@ export async function myUpcomingEvents(db: D1Database, userId: string, now: numb
   return results;
 }
 
+export type CalendarEvent = EventRow & { my_status: "going" | "waitlist" | null; group_name: string | null };
+
+/** 我在的所有群組，這段時間內的活動，不管有沒有報名 */
+export async function calendarEvents(db: D1Database, userId: string, start: number, end: number) {
+  const { results } = await db
+    .prepare(
+      `SELECT x.*, s.status AS my_status, g.name AS group_name
+       FROM (${SELECT_EVENT}
+         WHERE e.status = 'open' AND e.starts_at >= ?2 AND e.starts_at < ?3
+           AND e.group_id IN (SELECT group_id FROM group_members WHERE user_id = ?1)) x
+       JOIN chat_groups g ON g.group_id = x.group_id AND g.active = 1
+       LEFT JOIN signups s ON s.event_id = x.id AND s.user_id = ?1 AND s.status <> 'cancelled'
+       ORDER BY x.starts_at, x.id`,
+    )
+    .bind(userId, start, end)
+    .all<CalendarEvent>();
+  return results;
+}
+
 export type PastEvent = EventRow & { billed: number; settled_at: number | null; in_bill: number };
 
 const PAST_WINDOW = 90 * 24 * 60 * 60 * 1000;

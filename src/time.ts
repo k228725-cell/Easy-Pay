@@ -22,3 +22,20 @@ export function formatTaipei(ms: number, now: number): string {
   const year = d.getUTCFullYear() === new Date(now + OFFSET).getUTCFullYear() ? "" : `${d.getUTCFullYear()}/`;
   return `${year}${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEKDAYS[d.getUTCDay()]}）${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
+
+/** 月曆要用的資料，month 是 YYYY-MM（台北時間）。start、end 是 UTC 毫秒，不含 end。 */
+export function monthInfo(month: string) {
+  const start = parseTaipei(`${month}-01T00:00`);
+  if (start === null) return null;
+  const first = new Date(start + OFFSET);
+  // 加減幾天跨到隔壁的月份，再取年月
+  const next = toTaipeiInput(start + 31 * 86_400_000).slice(0, 7);
+  const end = parseTaipei(`${next}-01T00:00`);
+  if (end === null) return null;
+  return {
+    start, end, next,
+    prev: toTaipeiInput(start - 1).slice(0, 7),
+    firstWeekday: first.getUTCDay(),
+    days: Math.round((end - start) / 86_400_000),
+  };
+}
