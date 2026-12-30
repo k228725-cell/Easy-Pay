@@ -64,9 +64,9 @@ it("說明選單的每個按鈕都是有效指令，進群組時也會附上", a
   const [help] = await say("Ua", "說明");
   for (const card of [welcome, help]) {
     const commands = [...JSON.stringify(card).matchAll(/"type":"message","label":"[^"]+","text":"([^"]+)"/g)].map((m) => m[1]!);
-    expect(commands).toEqual(["開團", "活動", "行事曆", "我的活動", "拆帳", "我的待繳"]);
+    expect(commands).toEqual(["開團", "活動", "行事曆", "我的活動", "拆帳", "我的待繳", "月報"]);
   }
-  for (const command of ["開團", "活動", "行事曆", "我的活動", "拆帳", "我的待繳"]) expect(await say("Ua", command)).toHaveLength(1);
+  for (const command of ["開團", "活動", "行事曆", "我的活動", "拆帳", "我的待繳", "月報"]) expect(await say("Ua", command)).toHaveLength(1);
 });
 
 it("看不到也不能報名別的群組的活動", async () => {

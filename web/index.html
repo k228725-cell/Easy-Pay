@@ -10,6 +10,12 @@
   </head>
   <body>
     <main id="app" aria-live="polite"><p class="muted">載入中…</p></main>
+    <nav id="tabs" class="tabs" aria-label="主選單" hidden>
+      <a href="?p=mine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zM10 6v12" /></svg>活動</a>
+      <a href="?p=calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 11h16M8 3v5M16 3v5" /></svg>行事曆</a>
+      <a href="?p=report"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V5M19 20v-11" /></svg>月報</a>
+      <a href="?p=dues"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" /></svg>待繳</a>
+    </nav>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

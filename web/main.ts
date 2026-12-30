@@ -1,7 +1,9 @@
-import { billPage, duesPage } from "./bill";
+import { billPage, type Due, duesPage } from "./bill";
 import { calendarPage } from "./calendar";
+import { reportPage } from "./report";
 import { type Tag, tagPicker, tagRow } from "./tags";
-import { call, errorLine, field, h, run, show, signIn } from "./ui";
+import { avatar, dateParts, signupStamp, stamp, ticket } from "./ticket";
+import { call, errorLine, field, h, leavePage, money, notice, run, show, signIn } from "./ui";
 
 interface Liff {
   init(config: { liffId: string }): Promise<void>;
@@ -23,11 +25,11 @@ interface EventDetail {
   tags: Tag[]; groupTags: Tag[];
 }
 interface MyEvent {
-  id: number; title: string; when: string; location: string | null; group: string | null;
+  id: number; title: string; startsAt: string; location: string | null; group: string | null;
   status: "going" | "waitlist"; guests: number; tags: Tag[];
 }
 interface PastEvent {
-  id: number; title: string; when: string; host: boolean; canBill: boolean; bill: "none" | "open" | "settled"; tags: Tag[];
+  id: number; title: string; startsAt: string; host: boolean; canBill: boolean; bill: "none" | "open" | "settled"; tags: Tag[];
 }
 
 /** 從群組打開時，代替使用者在群組送出指令，讓 BOT 用免費回覆貼出卡片 */
@@ -77,11 +79,16 @@ async function newEventPage(g: string) {
   });
 }
 
-function renderEvent(e: EventDetail, message?: string) {
+function renderEvent(e: EventDetail, message?: string, pressed = false) {
   const error = errorLine();
+  const d = dateParts(e.startsAt);
   const act = (button: HTMLButtonElement, method: string, path: string, body?: unknown, done?: string) =>
-    run(button, error, async () => renderEvent(await call<EventDetail>(method, `/events/${e.id}${path}`, body), done));
-  const names = (status: "going" | "waitlist") => e.people.filter((p) => p.status === status).map((p) => h("li", {}, p.name));
+    run(button, error, async () => {
+      const next = await call<EventDetail>(method, `/events/${e.id}${path}`, body);
+      // 剛報名才播放蓋章
+      renderEvent(next, done, !e.mine && !!next.mine);
+    });
+  const names = (status: "going" | "waitlist") => e.people.filter((p) => p.status === status).map((p) => h("li", {}, avatar(p.name), p.name));
 
   const open = !e.cancelled && !e.started;
   let guests = e.mine?.guests ?? 0;
@@ -111,54 +118,74 @@ function renderEvent(e: EventDetail, message?: string) {
     renderEvent(await call<EventDetail>("PUT", `/events/${e.id}`, data), "已儲存。");
   }, () => renderEvent(e));
 
-  const status = e.cancelled ? "活動已取消" : e.started ? "活動已開始"
-    : e.mine?.status === "going" ? "你已報名" : e.mine ? "你在候補名單，有空位會自動遞補" : null;
+  const mark = e.cancelled ? stamp("已取消", "blue") : signupStamp(e.mine?.status, pressed);
   const going = names("going");
   const waiting = names("waitlist");
-  const capacity = e.capacity === null ? "" : `/${e.capacity}`;
+  const left = e.capacity === null ? "" : e.headcount >= e.capacity ? "，額滿" : `，還有 ${e.capacity - e.headcount} 個名額`;
+  const color = e.tags[0] ? ` c${e.tags[0].color}` : "";
+  const facts: [string, string | null][] = [
+    ["地點", e.location],
+    ["費用", e.fee === null ? null : e.fee ? `每人約 ${money(e.fee)}` : "免費"],
+    ["主揪", e.host],
+    ["備註", e.note],
+  ];
 
   show(
-    h("div", {}, h("p", { className: "muted" }, `#${e.id}`), h("h1", {}, e.title), status && h("p", { className: "muted" }, status), tagRow(e.tags)),
-    message ? h("p", { className: "card", role: "status" }, message) : null,
-    h("div", { className: "card" }, h("dl", {},
-      h("dt", {}, "時間"), h("dd", {}, e.when),
-      ...(e.location ? [h("dt", {}, "地點"), h("dd", {}, e.location)] : []),
-      ...(e.fee !== null ? [h("dt", {}, "費用"), h("dd", {}, e.fee ? `每人約 ${e.fee.toLocaleString()} 元` : "免費")] : []),
-      h("dt", {}, "主揪"), h("dd", {}, e.host),
-      ...(e.note ? [h("dt", {}, "備註"), h("dd", {}, e.note)] : []))),
+    notice(message),
+    h("div", { className: `pass${color}${open ? "" : " over"}` },
+      h("div", { className: "pass-date" },
+        h("p", {}, `${d.year} 年　${d.weekday}`), h("p", {}, e.cancelled ? "" : e.started ? "已開始" : d.countdown ?? ""),
+        h("strong", {}, `${d.month}/${d.day}`), h("strong", { className: "pass-time" }, d.time)),
+      h("div", { className: "pass-tear" }),
+      h("div", { className: "pass-body" },
+        h("div", { className: "head" }, h("h1", {}, e.title), h("p", { className: "muted small" }, `活動編號 ${e.id}`), tagRow(e.tags), mark),
+        h("dl", {}, ...facts.flatMap(([label, value]) => (value ? [h("dt", {}, label), h("dd", {}, value)] : []))))),
     error,
     e.canBill && h("a", { className: "button primary", href: `?p=bill&e=${e.id}` }, "拆帳"),
+    open && e.mine?.status === "waitlist" && h("p", { className: "muted" }, "你在候補名單，有空位會自動遞補。"),
     open && h("div", { className: "card" }, h("div", { className: "stepper" }, minus, count, plus), save, e.mine ? leave : null),
-    h("div", { className: "card" },
-      h("div", {}, h("h2", {}, `參加 ${e.headcount}${capacity} 人`), going.length ? h("ol", {}, ...going) : h("p", { className: "muted" }, "還沒有人報名")),
-      waiting.length > 0 && h("div", {}, h("h2", {}, `候補 ${e.waiting} 人`), h("ol", {}, ...waiting))),
+    h("div", { className: `card${color}` },
+      h("h2", {}, `${e.headcount} 人參加${left}`),
+      e.capacity !== null && meter(e.headcount, e.capacity),
+      going.length ? h("ol", { className: "crowd" }, ...going) : h("p", { className: "muted" }, open ? "還沒有人報名，當第一個吧。" : "沒有人報名。"),
+      waiting.length > 0 && h("h2", {}, `候補 ${e.waiting} 人`),
+      waiting.length > 0 && h("ol", { className: "crowd" }, ...waiting)),
     e.canEdit && h("div", { className: "two" }, h("button", { type: "button", onclick: edit }, "修改活動"), e.canCancel && cancel),
   );
 }
 
+function meter(count: number, capacity: number) {
+  const bar = h("span");
+  bar.style.width = `${Math.min(100, (count / capacity) * 100)}%`;
+  return h("div", { className: "meter", ariaHidden: "true" }, bar);
+}
+
 async function myEventsPage() {
-  const { events, past } = await call<{ events: MyEvent[]; past: PastEvent[] }>("GET", "/me/events");
+  const [{ events, past }, { dues }] = await Promise.all([
+    call<{ events: MyEvent[]; past: PastEvent[] }>("GET", "/me/events"),
+    call<{ dues: Due[] }>("GET", "/me/dues"),
+  ]);
   const billLabel = (e: PastEvent) =>
-    e.bill === "settled" ? "已結算" : e.bill === "open" ? "記帳中" : e.host ? "還沒拆帳，點進去開始" : "還沒拆帳";
+    e.bill === "settled" ? "" : e.bill === "open" ? "記帳中，金額還會變" : e.host ? "還沒拆帳，點進去開始" : "還沒拆帳";
+  const reminder = (label: string, tone: string, list: Due[]) =>
+    list.length > 0 && h("a", { className: `notice${tone}`, href: "?p=dues" },
+      h("span", {}, `${label} ${list.length} 筆`), h("strong", { className: "num" }, money(list.reduce((sum, d) => sum + d.amount, 0))));
   show(
     h("h1", {}, "我的活動"),
-    ...(events.length
-      ? events.map((e) => h("a", { className: "card", href: `?p=event&e=${e.id}` },
-          h("h2", {}, e.title),
-          h("p", {}, e.when),
-          h("p", { className: "muted" }, [e.location, e.group].filter(Boolean).join("・")),
-          h("p", { className: "muted" }, (e.status === "going" ? "已報名" : "候補中") + (e.guests ? `，帶 ${e.guests} 位朋友` : "")),
-          tagRow(e.tags)))
-      : [h("p", { className: "muted" }, "你目前沒有報名任何活動。到群組輸入「活動」看看近期有哪些。")]),
-    h("div", { className: "two" },
-      h("a", { className: "button", href: "?p=calendar" }, "行事曆"),
-      h("a", { className: "button", href: "?p=dues" }, "我的待繳")),
+    reminder("要付", "", dues.filter((d) => d.iPay && d.status === "unpaid")),
+    reminder("要收", " in", dues.filter((d) => !d.iPay)),
+    h("div", { className: "list" }, ...(events.length
+      ? events.map((e) => ticket(e, `?p=event&e=${e.id}`, {
+          stamp: signupStamp(e.status),
+          lines: [[e.location, e.group].filter(Boolean).join("　"), e.guests ? `帶 ${e.guests} 位朋友` : null],
+        }))
+      : [h("div", { className: "card" }, h("h2", {}, "接下來沒有活動"), h("p", { className: "muted" }, "到群組輸入「活動」看看近期有哪些，或輸入「開團」自己揪一場。"))])),
     past.length > 0 && h("h2", { className: "section" }, "最近 90 天"),
-    ...past.map((e) => h("a", { className: "card", href: `?p=${e.canBill ? "bill" : "event"}&e=${e.id}` },
-      h("h2", {}, e.title),
-      h("p", {}, e.when),
-      h("p", { className: "muted" }, (e.host ? "你是主揪・" : "") + billLabel(e)),
-      tagRow(e.tags))),
+    h("div", { className: "list" }, ...past.map((e) => ticket(e, `?p=${e.canBill ? "bill" : "event"}&e=${e.id}`, {
+      past: true,
+      stamp: e.bill === "settled" ? stamp("已結算", "green") : null,
+      lines: [e.host ? "你是主揪" : null, billLabel(e)],
+    }))),
   );
 }
 
@@ -169,24 +196,51 @@ async function start() {
   if (!liff.isLoggedIn()) return liff.login({ redirectUri: location.href });
   signIn((await call<{ token: string }>("POST", "/session", { idToken: liff.getIDToken() })).token);
 
-  // LIFF 初始化完成後，網址才會帶上原本的參數
+  // 頁面之間不重新載入，不用每次重新登入 LINE
+  document.addEventListener("click", (e) => {
+    const link = (e.target as Element).closest("a");
+    const href = link?.getAttribute("href");
+    if (!href?.startsWith("?") || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+    e.preventDefault();
+    history.pushState(null, "", href);
+    void open();
+  });
+  addEventListener("popstate", () => void open());
+  await open();
+}
+
+const tabs = document.getElementById("tabs")!;
+
+/** 依網址畫出頁面 */
+async function open() {
+  leavePage();
   const params = new URLSearchParams(location.search);
+  const page = params.get("p") ?? "mine";
+  tabs.hidden = page === "new";
+  for (const tab of tabs.querySelectorAll("a")) tab.ariaCurrent = tab.getAttribute("href") === `?p=${page}` ? "page" : null;
+  await route(page, params).catch(failed);
+}
+
+async function route(page: string, params: URLSearchParams) {
   const g = params.get("g") ?? "";
   const eventId = Number(params.get("e"));
-  if (params.get("p") === "new") return newEventPage(g);
-  if (params.get("p") === "event" && eventId) {
+  if (page === "new") return newEventPage(g);
+  if (page === "event" && eventId) {
     // 第一次從群組連結進來的人，先確認群組身分
     if (g) await call("POST", "/group", { g });
     return renderEvent(await call<EventDetail>("GET", `/events/${eventId}`));
   }
-  if (params.get("p") === "calendar") {
+  if (page === "calendar") {
     // 連結過期也沒關係，還是可以看自己其他群組的活動
     if (g) await call("POST", "/group", { g }).catch(() => {});
     return calendarPage(params.get("m"), Number(params.get("d")));
   }
-  if (params.get("p") === "bill" && eventId) return billPage(eventId);
-  if (params.get("p") === "dues") return duesPage();
+  if (page === "report") return reportPage(params.get("m"));
+  if (page === "bill" && eventId) return billPage(eventId);
+  if (page === "dues") return duesPage();
   return myEventsPage();
 }
 
-start().catch((e: Error) => show(h("h1", {}, "打不開這個頁面"), h("p", {}, e.message)));
+const failed = (e: Error) => show(h("h1", {}, "打不開這個頁面"), h("p", {}, e.message));
+
+start().catch(failed);

@@ -1,4 +1,5 @@
-import { call, type Child, errorLine, field, h, money, run, show } from "./ui";
+import { avatar, stamp } from "./ticket";
+import { call, type Child, errorLine, field, h, money, notice, run, show } from "./ui";
 
 type Split = "everyone" | "equal" | "shares" | "fixed";
 type Status = "unpaid" | "paid" | "received";
@@ -27,7 +28,7 @@ interface HostBill extends Bill {
   transfers: Transfer[]; maxGuests: number; total: number; people: Person[]; expenses: Expense[];
   candidates: { key: number; name: string }[];
 }
-interface Due {
+export interface Due {
   id: number; eventId: number; title: string; when: string; amount: number; other: string; iPay: boolean; status: Status;
 }
 
@@ -50,10 +51,12 @@ function render(b: Bill, message?: string) {
   const act = (button: HTMLButtonElement, method: string, path: string, body?: unknown, done?: string) =>
     run(button, error, async () => render(await call<Bill>(method, `/events/${b.id}/bill${path}`, body), done));
 
-  const state = b.state === "settled" ? "已結算，金額已鎖定" : b.state === "open" ? "記帳中，金額還會變" : "還沒開始拆帳";
+  const state = b.state === "settled" ? "金額已鎖定" : b.state === "open" ? "記帳中，金額還會變" : "還沒開始拆帳";
   show(
-    h("div", {}, h("p", { className: "muted" }, `#${b.id}・${b.when}`), h("h1", {}, `拆帳：${b.title}`), h("p", { className: "muted" }, state)),
-    message ? h("p", { className: "card", role: "status" }, message) : null,
+    notice(message),
+    h("div", { className: "head" },
+      h("p", { className: "muted" }, b.when), h("h1", {}, b.title), h("p", { className: "muted" }, state),
+      b.state === "settled" ? stamp("已結算", "green") : b.state === "open" ? stamp("記帳中", "blue") : null),
     error,
     ...(b.state === "none" ? startCard(b, act) : b.isHost ? hostCards(b as HostBill, act) : memberCards(b, act)),
   );
@@ -76,12 +79,13 @@ function transferCard(b: Bill, act: Act): Child {
   if (b.state === "open") {
     return list.length > 0 && h("div", { className: "card" }, h("h2", {}, "之前付過的"),
       h("p", { className: "muted small" }, "重新結算時會自動扣掉。"),
-      ...list.map((t) => line(`${t.from} → ${t.to}`, money(t.amount))));
+      ...list.map((t) => line(`${t.from} 付給 ${t.to}`, money(t.amount))));
   }
   return h("div", { className: "card" }, h("h2", {}, b.isHost ? "誰該付誰" : "我的款項"),
     ...(list.length ? list.map((t) => transferRow(t, b.isHost, act)) : [h("p", { className: "muted" }, "沒有需要轉帳的款項。")]));
 }
 
+const statusLine = (t: { status: Status }) => h("p", { className: `status ${t.status}` }, statusText(t));
 const statusText = (t: { status: Status }) => (t.status === "received" ? "已收款" : t.status === "paid" ? "已付款，等對方確認" : "還沒付款");
 
 function transferRow(t: Transfer, isHost: boolean, act: Act) {
@@ -98,14 +102,17 @@ function transferRow(t: Transfer, isHost: boolean, act: Act) {
     buttons.push(t.status === "received" ? button("取消收款", { received: false }) : button("已收款", { received: true }, t.iReceive));
   }
   return h("div", { className: "item" },
-    line(`${t.iPay ? "我" : t.from} → ${t.iReceive ? "我" : t.to}`, money(t.amount), statusText(t)),
+    h("div", { className: "line" },
+      h("div", { className: "who" }, avatar(t.iPay ? t.to : t.from),
+        h("div", {}, h("strong", {}, `${t.iPay ? "我" : t.from}付給${t.iReceive ? "我" : ` ${t.to}`}`), statusLine(t))),
+      h("span", { className: "num" }, money(t.amount))),
     buttons.length ? h("div", { className: "actions" }, ...buttons) : null);
 }
 
 function mineCard(b: Bill): Child {
   const m = b.mine;
   if (!m) return null;
-  return h("div", { className: "card" }, h("h2", {}, "我的明細"),
+  return h("div", { className: "receipt" }, h("h2", {}, "我的明細"),
     m.guests ? h("p", { className: "muted small" }, `含你帶的 ${m.guests} 位朋友`) : null,
     ...m.items.map((i) => line(i.title, money(i.amount))),
     h("div", { className: "sum" }, line("我的花費", money(m.owed)),
@@ -137,7 +144,8 @@ function hostCards(b: HostBill, act: Act): Child[] {
 
   return [
     transferCard(b, act),
-    h("div", { className: "card" }, h("h2", {}, `費用　共 ${money(b.total)}`),
+    h("div", { className: "receipt" },
+      h("div", { className: "total" }, h("p", { className: "muted" }, "全場花費"), h("strong", {}, money(b.total))),
       ...(b.expenses.length
         ? b.expenses.map((e) => {
             const row = line(e.title, money(e.amount), describe(e));
@@ -146,13 +154,15 @@ function hostCards(b: HostBill, act: Act): Child[] {
         : [h("p", { className: "muted" }, "還沒有費用。")]),
       open && h("button", { type: "button", className: b.expenses.length ? "" : "primary", disabled: !b.people.length, onclick: () => expenseForm(b) }, "記一筆")),
     h("div", { className: "card" }, h("h2", {}, `名單　${b.people.reduce((sum, p) => sum + 1 + p.guests, 0)} 人`),
-      ...b.people.map((p) => line(withGuests(p), money(p.owed), p.paid ? `先付了 ${money(p.paid)}` : null)),
+      ...b.people.map((p) => h("div", { className: "line" },
+        h("div", { className: "who" }, avatar(p.name), h("div", {}, withGuests(p), p.paid ? h("p", { className: "muted small" }, `先付了 ${money(p.paid)}`) : null)),
+        h("span", { className: "num" }, money(p.owed)))),
       open && h("button", { type: "button", onclick: () => peoplePage(b) }, "修改名單")),
     open ? b.expenses.length > 0 && settle : reopen,
   ];
 }
 
-function peoplePage(b: HostBill, message?: string) {
+function peoplePage(b: HostBill) {
   const error = errorLine();
   const act = (button: HTMLButtonElement, method: string, path: string, body?: unknown) =>
     run(button, error, async () => peoplePage(await call<HostBill>(method, `/events/${b.id}/bill/people${path}`, body)));
@@ -164,7 +174,7 @@ function peoplePage(b: HostBill, message?: string) {
     plus.onclick = () => act(plus, "PUT", `/${p.id}`, { guests: p.guests + 1 });
     const remove = h("button", { type: "button", className: "danger" }, "沒來，移除");
     remove.onclick = () => act(remove, "DELETE", `/${p.id}`);
-    return h("div", { className: "item" }, h("strong", {}, p.name),
+    return h("div", { className: "item" }, h("div", { className: "who" }, avatar(p.name), h("strong", {}, p.name)),
       h("div", { className: "stepper" }, minus, h("output", {}, p.guests ? `帶 ${p.guests} 位朋友` : "只有自己"), plus), remove);
   };
 
@@ -178,7 +188,6 @@ function peoplePage(b: HostBill, message?: string) {
   show(
     h("h1", {}, "修改名單"),
     h("p", { className: "muted" }, "以實際到場的人為準。朋友的份會算在帶他來的人身上。"),
-    message ? h("p", { className: "card", role: "status" }, message) : null,
     error,
     h("div", { className: "card" }, ...(b.people.length ? b.people.map(row) : [h("p", { className: "muted" }, "名單還沒有人。")])),
     h("div", { className: "card" }, h("h2", {}, "臨時到場的人"),
@@ -251,17 +260,19 @@ function expenseForm(b: HostBill, e?: Expense) {
 
 export async function duesPage() {
   const { dues } = await call<{ dues: Due[] }>("GET", "/me/dues");
-  const section = (heading: string, list: Due[]) => list.length > 0 && h("div", { className: "card" },
-    h("h2", {}, `${heading}　共 ${money(list.reduce((sum, d) => sum + d.amount, 0))}`),
+  const section = (heading: string, list: Due[]) => list.length > 0 && h("div", { className: "receipt" },
+    h("div", { className: "total" }, h("h2", {}, heading), h("strong", {}, money(list.reduce((sum, d) => sum + d.amount, 0)))),
     ...list.map((d) => h("a", { className: "rowlink", href: `?p=bill&e=${d.eventId}` },
-      line(d.iPay ? `付給 ${d.other}` : `跟 ${d.other} 收`, money(d.amount), `${d.title}・${d.when}${d.iPay ? "" : `・${statusText(d)}`}`))));
+      h("div", { className: "line" },
+        h("div", { className: "who" }, avatar(d.other),
+          h("div", {}, h("strong", {}, d.iPay ? `付給 ${d.other}` : `跟 ${d.other} 收`), h("p", { className: "muted small" }, d.title), h("p", { className: "muted small" }, d.when), statusLine(d))),
+        h("span", { className: "num" }, money(d.amount))))));
   show(
     h("h1", {}, "我的待繳"),
-    h("p", { className: "muted" }, "只有你自己看得到。點一筆可以標記付款或收款。"),
-    dues.length === 0 && h("p", { className: "card" }, "目前沒有要付或要收的錢。"),
+    dues.length === 0 && h("div", { className: "card" }, h("h2", {}, "都結清了"), h("p", { className: "muted" }, "目前沒有要付或要收的錢。")),
     section("要付", dues.filter((d) => d.iPay && d.status === "unpaid")),
     section("已付，等對方確認", dues.filter((d) => d.iPay && d.status === "paid")),
     section("要收", dues.filter((d) => !d.iPay)),
-    h("a", { className: "button", href: "?p=mine" }, "我的活動"),
+    dues.length > 0 && h("p", { className: "muted small" }, "只有你自己看得到。點一筆可以標記付款或收款。"),
   );
 }

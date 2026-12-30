@@ -1,10 +1,11 @@
 import { Hono } from "hono";
 import { readToken, signToken } from "../crypto";
 import { loadBill } from "../domain/bill";
-import { calendarEvents, cancelEvent, createEvent, type EventRow, getEvent, myPastEvents, myUpcomingEvents, parseEventInput, updateEvent } from "../domain/events";
+import { calendarEvents, cancelEvent, createEvent, type EventRow, getEvent, myPastEvents, myUpcomingEvents, parseEventInput, type PastEvent, updateEvent } from "../domain/events";
 import { addNotice } from "../domain/notices";
 import { admitByLink, isMember, saveUser } from "../domain/people";
 import { attendees, getSignup, MAX_GUESTS, promoteWaitlist, signUp, withdraw } from "../domain/signup";
+import { buildReport } from "../domain/report";
 import { groupTags, type Tag } from "../domain/tags";
 import { verifyIdToken } from "../line/client";
 import { party, promotedText } from "../line/messages";
@@ -53,6 +54,7 @@ async function visibleEvent(c: Ctx) {
 
 const NOT_FOUND = "找不到活動，或你不在這個群組裡。";
 
+const billState = (e: PastEvent) => (!e.billed ? "none" : e.settled_at ? "settled" : "open");
 const tagsOf = (e: EventRow) => JSON.parse(e.tags) as Tag[];
 
 async function eventJson(c: Ctx, event: EventRow) {
@@ -104,33 +106,54 @@ api.get("/me/events", async (c) => {
   const past = await myPastEvents(c.env.DB, c.get("userId"), now);
   return c.json({
     past: past.map((e) => ({
-      id: e.id, title: e.title, when: formatTaipei(e.starts_at, now),
+      id: e.id, title: e.title, when: formatTaipei(e.starts_at, now), startsAt: toTaipeiInput(e.starts_at),
       host: e.created_by === c.get("userId"), tags: tagsOf(e),
       canBill: e.created_by === c.get("userId") || !!e.in_bill,
-      bill: !e.billed ? "none" : e.settled_at ? "settled" : "open",
+      bill: billState(e),
     })),
     events: events.map((e) => ({
-      id: e.id, title: e.title, when: formatTaipei(e.starts_at, now), location: e.location,
+      id: e.id, title: e.title, when: formatTaipei(e.starts_at, now), startsAt: toTaipeiInput(e.starts_at), location: e.location,
       group: e.group_name, status: e.my_status, guests: e.my_guests, tags: tagsOf(e),
     })),
   });
 });
 
 /** 沒指定月份就給這個月。日期都用台北時間算好，手機在別的時區也不會差一天。 */
-api.get("/calendar", async (c) => {
-  const now = Date.now();
+function requestedMonth(c: Ctx, now: number) {
   const today = toTaipeiInput(now).slice(0, 10);
   const month = c.req.query("month") ?? today.slice(0, 7);
   const info = monthInfo(month);
+  return info && { today, month, ...info };
+}
+
+api.get("/calendar", async (c) => {
+  const now = Date.now();
+  const info = requestedMonth(c, now);
   if (!info) return fail(c, 400, "月份不正確");
   const userId = c.get("userId");
   const events = await calendarEvents(c.env.DB, userId, info.start, info.end);
   return c.json({
-    month, today, prev: info.prev, next: info.next, firstWeekday: info.firstWeekday, days: info.days,
+    month: info.month, today: info.today, prev: info.prev, next: info.next, firstWeekday: info.firstWeekday, days: info.days,
     events: events.map((e) => ({
-      id: e.id, title: e.title, day: Number(toTaipeiInput(e.starts_at).slice(8, 10)), when: formatTaipei(e.starts_at, now),
+      id: e.id, title: e.title, day: Number(toTaipeiInput(e.starts_at).slice(8, 10)), when: formatTaipei(e.starts_at, now), startsAt: toTaipeiInput(e.starts_at),
       location: e.location, group: e.group_name, headcount: e.headcount, capacity: e.capacity,
       started: e.starts_at <= now, host: e.created_by === userId, mine: e.my_status, tags: tagsOf(e),
+    })),
+  });
+});
+
+/** 只有自己的場次和花費；全場花費只給主揪 */
+api.get("/report", async (c) => {
+  const now = Date.now();
+  const info = requestedMonth(c, now);
+  if (!info) return fail(c, 400, "月份不正確");
+  const report = await buildReport(c.env.DB, c.get("userId"), info.start, info.end, now);
+  return c.json({
+    ...report,
+    month: info.month, today: info.today, prev: info.prev, next: info.next,
+    events: report.events.map(({ event, ...e }) => ({
+      ...e, id: event.id, title: event.title, when: formatTaipei(event.starts_at, now), startsAt: toTaipeiInput(event.starts_at),
+      canBill: e.host || !!event.in_bill, bill: billState(event),
     })),
   });
 });
