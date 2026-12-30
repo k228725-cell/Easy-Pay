@@ -22,8 +22,8 @@ p { margin: 0; overflow-wrap: anywhere; }
 .muted { color: var(--muted); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 12px; }
 a.card { color: inherit; text-decoration: none; gap: 2px; }
-label { display: grid; gap: 4px; font-weight: 600; }
-label .hint { font-weight: 400; color: var(--muted); font-size: 0.875rem; }
+label, .field { display: grid; gap: 4px; font-weight: 600; }
+.hint { font-weight: 400; color: var(--muted); font-size: 0.875rem; }
 /* 16px 以上，iOS 點輸入框才不會自動放大畫面 */
 input, textarea {
   font: inherit; font-weight: 400; color: inherit; background: var(--bg); width: 100%; min-width: 0;
@@ -81,10 +81,25 @@ input[type="checkbox"] { appearance: auto; width: 24px; min-height: 24px; height
 .days button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 /* 沒活動的日子也佔一樣高，數字才會對齊 */
 .dots { display: flex; gap: 3px; height: 7px; }
-.dot { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--muted); }
-.dot.mine { background: var(--accent); border-color: var(--accent); }
+.dot { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--c, var(--muted)); }
+.dot.mine { background: var(--c, var(--muted)); }
 [aria-pressed="true"] .dot { border-color: var(--on-accent); }
 [aria-pressed="true"] .dot.mine { background: var(--on-accent); }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .list { display: grid; gap: 16px; }
+.tags { display: flex; flex-wrap: wrap; gap: 8px; }
+.tag { display: inline-flex; align-items: center; gap: 6px; font-size: 0.875rem; }
+a.card .tags { margin-top: 4px; }
+h1 ~ .tags { margin-top: 8px; }
+button.tag { min-height: 44px; padding: 6px 14px; border-radius: 22px; font-weight: 400; }
+button.tag[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+/* 標籤顏色，編號由資料庫決定；深淺色各自調過，在卡片上都看得清楚 */
+.c0 { --c: light-dark(#2563eb, #60a5fa); }
+.c1 { --c: light-dark(#c2560a, #fb923c); }
+.c2 { --c: light-dark(#15803d, #4ade80); }
+.c3 { --c: light-dark(#be185d, #f472b6); }
+.c4 { --c: light-dark(#7c3aed, #a78bfa); }
+.c5 { --c: light-dark(#a16207, #facc15); }
+.c6 { --c: light-dark(#0e7490, #22d3ee); }
+.c7 { --c: light-dark(#b91c1c, #f87171); }

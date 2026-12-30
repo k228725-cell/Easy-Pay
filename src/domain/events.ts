@@ -1,5 +1,6 @@
 import { parseTaipei } from "../time";
 import { NAME_SQL } from "./people";
+import { addTags, parseTags, setTags, TAGS_SQL } from "./tags";
 
 export interface EventRow {
   id: number;
@@ -16,6 +17,8 @@ export interface EventRow {
   headcount: number;
   waiting: number;
   host: string;
+  /** JSON 字串，內容是 Tag[] */
+  tags: string;
 }
 
 export interface EventInput {
@@ -25,13 +28,15 @@ export interface EventInput {
   capacity: number | null;
   fee: number | null;
   note: string | null;
+  /** null = 不更動 */
+  tags: string[] | null;
 }
 
 const SELECT_EVENT = `
   SELECT e.id, e.group_id, e.created_by, e.title, e.starts_at, e.location, e.capacity, e.fee, e.note, e.status,
     (SELECT COALESCE(SUM(1 + guests), 0) FROM signups WHERE event_id = e.id AND status = 'going') AS headcount,
     (SELECT COALESCE(SUM(1 + guests), 0) FROM signups WHERE event_id = e.id AND status = 'waitlist') AS waiting,
-    ${NAME_SQL} AS host
+    ${NAME_SQL} AS host, ${TAGS_SQL} AS tags
   FROM events e JOIN users u ON u.user_id = e.created_by`;
 
 export async function getEvent(db: D1Database, id: number) {
@@ -127,18 +132,30 @@ export function parseEventInput(raw: unknown): EventInput | string {
   if (capacity !== null && !(Number.isInteger(capacity) && capacity >= 1 && capacity <= 999)) return "人數上限請填 1 到 999";
   const fee = number(r.fee);
   if (fee !== null && !(Number.isInteger(fee) && fee >= 0 && fee <= 1_000_000)) return "費用請填整數，最多 1,000,000 元";
-  return { title, startsAt, location: location || null, capacity, fee, note: note || null };
+  const tags = parseTags(r.tags);
+  if (typeof tags === "string") return tags;
+  return { title, startsAt, location: location || null, capacity, fee, note: note || null, tags };
 }
 
 export async function createEvent(db: D1Database, groupId: string, userId: string, input: EventInput, now: number) {
-  const row = await db
-    .prepare(
-      `INSERT INTO events (group_id, created_by, title, starts_at, location, capacity, fee, note, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id`,
-    )
-    .bind(groupId, userId, input.title, input.startsAt, input.location, input.capacity, input.fee, input.note, now)
-    .first<{ id: number }>();
-  return row!.id;
+  const tags = input.tags ?? [];
+  const results = await db.batch<{ id: number }>([
+    db
+      .prepare(
+        `INSERT INTO events (group_id, created_by, title, starts_at, location, capacity, fee, note, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id`,
+      )
+      .bind(groupId, userId, input.title, input.startsAt, input.location, input.capacity, input.fee, input.note, now),
+    addTags(db, tags),
+    // 同一個 batch 內不會有別人插隊，最大的編號就是剛建立的活動
+    db
+      .prepare(
+        `INSERT INTO event_tags (event_id, tag_id, position)
+         SELECT (SELECT MAX(id) FROM events), t.id, j.key FROM json_each(?1) j JOIN tags t ON t.name = j.value`,
+      )
+      .bind(JSON.stringify(tags)),
+  ]);
+  return results[0]!.results[0]!.id;
 }
 
 /** 新的人數上限若低於已報名人數就不更新，回傳 false */
@@ -151,7 +168,9 @@ export async function updateEvent(db: D1Database, id: number, input: EventInput)
     )
     .bind(id, input.title, input.startsAt, input.location, input.capacity, input.fee, input.note)
     .run();
-  return meta.changes > 0;
+  if (!meta.changes) return false;
+  if (input.tags) await setTags(db, id, input.tags);
+  return true;
 }
 
 /** 已經開帳的活動不能取消，不然帳會跟著不見 */

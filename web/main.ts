@@ -1,5 +1,6 @@
 import { billPage, duesPage } from "./bill";
 import { calendarPage } from "./calendar";
+import { type Tag, tagPicker, tagRow } from "./tags";
 import { call, errorLine, field, h, run, show, signIn } from "./ui";
 
 interface Liff {
@@ -19,13 +20,14 @@ interface EventDetail {
   cancelled: boolean; started: boolean; canEdit: boolean; canCancel: boolean; canBill: boolean; maxGuests: number;
   mine: { guests: number; status: "going" | "waitlist" } | null;
   people: { name: string; status: "going" | "waitlist" }[];
+  tags: Tag[]; groupTags: Tag[];
 }
 interface MyEvent {
   id: number; title: string; when: string; location: string | null; group: string | null;
-  status: "going" | "waitlist"; guests: number;
+  status: "going" | "waitlist"; guests: number; tags: Tag[];
 }
 interface PastEvent {
-  id: number; title: string; when: string; host: boolean; canBill: boolean; bill: "none" | "open" | "settled";
+  id: number; title: string; when: string; host: boolean; canBill: boolean; bill: "none" | "open" | "settled"; tags: Tag[];
 }
 
 /** 從群組打開時，代替使用者在群組送出指令，讓 BOT 用免費回覆貼出卡片 */
@@ -45,6 +47,7 @@ function eventForm(heading: string, submitLabel: string, initial: Partial<EventD
     Object.assign(el, { name, autocomplete: "off", ...props });
     return el;
   };
+  const tags = tagPicker(initial.tags ?? [], initial.groupTags ?? []);
   const error = errorLine();
   const button = h("button", { className: "primary", type: "submit" }, submitLabel);
   const form = h("form", { className: "card", noValidate: true },
@@ -54,19 +57,20 @@ function eventForm(heading: string, submitLabel: string, initial: Partial<EventD
     h("div", { className: "two" },
       field("人數上限", input("capacity", { inputMode: "numeric", placeholder: "不限", value: String(initial.capacity ?? "") })),
       field("每人約（元）", input("fee", { inputMode: "numeric", placeholder: "未定", value: String(initial.fee ?? "") }))),
+    tags.element,
     field("備註", h("textarea", { name: "note", maxLength: 500, value: initial.note ?? "" }), "選填"),
     error, button,
     back ? h("button", { type: "button", onclick: back }, "返回") : null);
   form.onsubmit = (e) => {
     e.preventDefault();
-    void run(button, error, () => submit(Object.fromEntries(new FormData(form))));
+    void run(button, error, () => submit({ ...Object.fromEntries(new FormData(form)), tags: tags.value() }));
   };
   show(h("h1", {}, heading), form);
 }
 
 async function newEventPage(g: string) {
-  const group = await call<{ name: string }>("POST", "/group", { g });
-  eventForm(`在「${group.name}」開團`, "建立活動", {}, async (data) => {
+  const group = await call<{ name: string; tags: Tag[] }>("POST", "/group", { g });
+  eventForm(`在「${group.name}」開團`, "建立活動", { groupTags: group.tags }, async (data) => {
     const { id } = await call<{ id: number }>("POST", "/events", { ...data, g });
     if (await postToChat(`活動 ${id}`)) return liff.closeWindow();
     renderEvent(await call<EventDetail>("GET", `/events/${id}`), `活動建立好了！回群組輸入「活動 ${id}」，大家就能報名。`);
@@ -114,7 +118,7 @@ function renderEvent(e: EventDetail, message?: string) {
   const capacity = e.capacity === null ? "" : `/${e.capacity}`;
 
   show(
-    h("div", {}, h("p", { className: "muted" }, `#${e.id}`), h("h1", {}, e.title), status && h("p", { className: "muted" }, status)),
+    h("div", {}, h("p", { className: "muted" }, `#${e.id}`), h("h1", {}, e.title), status && h("p", { className: "muted" }, status), tagRow(e.tags)),
     message ? h("p", { className: "card", role: "status" }, message) : null,
     h("div", { className: "card" }, h("dl", {},
       h("dt", {}, "時間"), h("dd", {}, e.when),
@@ -143,7 +147,8 @@ async function myEventsPage() {
           h("h2", {}, e.title),
           h("p", {}, e.when),
           h("p", { className: "muted" }, [e.location, e.group].filter(Boolean).join("・")),
-          h("p", { className: "muted" }, (e.status === "going" ? "已報名" : "候補中") + (e.guests ? `，帶 ${e.guests} 位朋友` : ""))))
+          h("p", { className: "muted" }, (e.status === "going" ? "已報名" : "候補中") + (e.guests ? `，帶 ${e.guests} 位朋友` : "")),
+          tagRow(e.tags)))
       : [h("p", { className: "muted" }, "你目前沒有報名任何活動。到群組輸入「活動」看看近期有哪些。")]),
     h("div", { className: "two" },
       h("a", { className: "button", href: "?p=calendar" }, "行事曆"),
@@ -152,7 +157,8 @@ async function myEventsPage() {
     ...past.map((e) => h("a", { className: "card", href: `?p=${e.canBill ? "bill" : "event"}&e=${e.id}` },
       h("h2", {}, e.title),
       h("p", {}, e.when),
-      h("p", { className: "muted" }, (e.host ? "你是主揪・" : "") + billLabel(e)))),
+      h("p", { className: "muted" }, (e.host ? "你是主揪・" : "") + billLabel(e)),
+      tagRow(e.tags))),
   );
 }
 

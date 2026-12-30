@@ -5,6 +5,7 @@ import { calendarEvents, cancelEvent, createEvent, type EventRow, getEvent, myPa
 import { addNotice } from "../domain/notices";
 import { admitByLink, isMember, saveUser } from "../domain/people";
 import { attendees, getSignup, MAX_GUESTS, promoteWaitlist, signUp, withdraw } from "../domain/signup";
+import { groupTags, type Tag } from "../domain/tags";
 import { verifyIdToken } from "../line/client";
 import { party, promotedText } from "../line/messages";
 import { formatTaipei, monthInfo, toTaipeiInput } from "../time";
@@ -52,6 +53,8 @@ async function visibleEvent(c: Ctx) {
 
 const NOT_FOUND = "找不到活動，或你不在這個群組裡。";
 
+const tagsOf = (e: EventRow) => JSON.parse(e.tags) as Tag[];
+
 async function eventJson(c: Ctx, event: EventRow) {
   const userId = c.get("userId");
   const now = Date.now();
@@ -69,6 +72,9 @@ async function eventJson(c: Ctx, event: EventRow) {
     capacity: event.capacity,
     fee: event.fee,
     note: event.note,
+    tags: tagsOf(event),
+    // 修改表單用的建議標籤
+    groupTags: isHost ? await groupTags(c.env.DB, event.group_id) : [],
     host: event.host,
     headcount: event.headcount,
     waiting: event.waiting,
@@ -89,7 +95,7 @@ api.post("/group", async (c) => {
   const groupId = await admit(c, (await body(c)).g);
   if (!groupId) return fail(c, 403, "這個連結已失效，或你不在這個群組裡。請回群組重新輸入指令。");
   const group = await c.env.DB.prepare("SELECT name FROM chat_groups WHERE group_id = ?1").bind(groupId).first<{ name: string | null }>();
-  return c.json({ name: group?.name ?? "群組" });
+  return c.json({ name: group?.name ?? "群組", tags: await groupTags(c.env.DB, groupId) });
 });
 
 api.get("/me/events", async (c) => {
@@ -99,13 +105,13 @@ api.get("/me/events", async (c) => {
   return c.json({
     past: past.map((e) => ({
       id: e.id, title: e.title, when: formatTaipei(e.starts_at, now),
-      host: e.created_by === c.get("userId"),
+      host: e.created_by === c.get("userId"), tags: tagsOf(e),
       canBill: e.created_by === c.get("userId") || !!e.in_bill,
       bill: !e.billed ? "none" : e.settled_at ? "settled" : "open",
     })),
     events: events.map((e) => ({
       id: e.id, title: e.title, when: formatTaipei(e.starts_at, now), location: e.location,
-      group: e.group_name, status: e.my_status, guests: e.my_guests,
+      group: e.group_name, status: e.my_status, guests: e.my_guests, tags: tagsOf(e),
     })),
   });
 });
@@ -124,7 +130,7 @@ api.get("/calendar", async (c) => {
     events: events.map((e) => ({
       id: e.id, title: e.title, day: Number(toTaipeiInput(e.starts_at).slice(8, 10)), when: formatTaipei(e.starts_at, now),
       location: e.location, group: e.group_name, headcount: e.headcount, capacity: e.capacity,
-      started: e.starts_at <= now, host: e.created_by === userId, mine: e.my_status,
+      started: e.starts_at <= now, host: e.created_by === userId, mine: e.my_status, tags: tagsOf(e),
     })),
   });
 });

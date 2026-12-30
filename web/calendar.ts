@@ -1,8 +1,10 @@
+import { dot, type Tag, tagRow } from "./tags";
 import { call, errorLine, h, run, show } from "./ui";
 
 interface CalendarEvent {
   id: number; title: string; day: number; when: string; location: string | null; group: string | null;
   headcount: number; capacity: number | null; started: boolean; host: boolean; mine: "going" | "waitlist" | null;
+  tags: Tag[];
 }
 interface Month {
   month: string; today: string; prev: string; next: string; firstWeekday: number; days: number; events: CalendarEvent[];
@@ -35,13 +37,17 @@ function render(m: Month, selected = 0) {
     return button;
   };
 
+  // 圖例只列這個月用到的顏色
+  const legend = new Map(m.events.flatMap((e) => (e.tags[0] ? [[e.tags[0].name, e.tags[0]] as const] : [])));
+  const untagged = m.events.some((e) => !e.tags.length);
+
   const list = h("div", { className: "list" });
   const cells = Array.from({ length: m.days }, (_, i) => {
     const day = i + 1;
     const events = m.events.filter((e) => e.day === day);
     const cell = h("button", { type: "button", ariaLabel: `${monthNumber} 月 ${day} 日，${events.length ? `${events.length} 場活動` : "沒有活動"}` },
       String(day),
-      h("span", { className: "dots" }, ...events.slice(0, 3).map((e) => h("span", { className: e.mine ? "dot mine" : "dot" }))));
+      h("span", { className: "dots" }, ...events.slice(0, 3).map((e) => dot(e.tags[0], e.mine !== null))));
     if (thisMonth && day === Number(m.today.slice(8))) cell.ariaCurrent = "date";
     // 再點一次同一天，就回到整個月
     cell.onclick = () => select(selected === day ? 0 : day);
@@ -71,8 +77,11 @@ function render(m: Month, selected = 0) {
         go(h("button", { type: "button", ariaLabel: "下個月" }, "›"), m.next, '[aria-label="下個月"]')),
       h("div", { className: "days" }, ...[..."日一二三四五六"].map((d) => h("span", { className: "muted small", ariaHidden: "true" }, d)), ...cells),
       h("div", { className: "legend muted small" },
-        h("span", {}, h("span", { className: "dot mine" }), "已報名或候補"),
-        h("span", {}, h("span", { className: "dot" }), "沒報名")),
+        h("span", {}, dot(undefined), "已報名或候補"),
+        h("span", {}, dot(undefined, false), "沒報名")),
+      legend.size > 0 && h("div", { className: "legend muted small" },
+        ...[...legend.values()].map((t) => h("span", {}, dot(t), t.name)),
+        untagged && h("span", {}, dot(undefined), "沒有標籤")),
       !thisMonth && go(h("button", { type: "button" }, "回到今天"), m.today.slice(0, 7), "[aria-current]", Number(m.today.slice(8)))),
     error,
     list,
@@ -87,5 +96,6 @@ function card(e: CalendarEvent) {
     h("h2", {}, e.title),
     h("p", {}, e.when),
     h("p", { className: "muted" }, [e.location, e.group].filter(Boolean).join("・")),
-    h("p", { className: "muted" }, [e.host && "你是主揪", status, people].filter(Boolean).join("・")));
+    h("p", { className: "muted" }, [e.host && "你是主揪", status, people].filter(Boolean).join("・")),
+    tagRow(e.tags));
 }

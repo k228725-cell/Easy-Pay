@@ -1,5 +1,6 @@
 import type { Attendee } from "../domain/signup";
 import type { EventRow, MyEvent } from "../domain/events";
+import type { Tag } from "../domain/tags";
 import { formatTaipei } from "../time";
 
 export type Message = { type: "text"; text: string } | { type: "flex"; altText: string; contents: object };
@@ -35,6 +36,7 @@ const field = (label: string, value: string) => ({
 });
 
 function eventBody(e: EventRow, now: number, extra: object[] = []) {
+  const tags = (JSON.parse(e.tags) as Tag[]).map((t) => t.name).join("、");
   return {
     type: "box", layout: "vertical", spacing: "sm",
     contents: [
@@ -43,6 +45,7 @@ function eventBody(e: EventRow, now: number, extra: object[] = []) {
       field("時間", formatTaipei(e.starts_at, now)),
       ...(e.location ? [field("地點", e.location)] : []),
       ...(e.fee !== null ? [field("費用", e.fee ? `約 ${e.fee.toLocaleString("en-US")} 元` : "免費")] : []),
+      ...(tags ? [field("標籤", tags)] : []),
       field("人數", countLabel(e)),
       field("主揪", e.host),
       ...extra,
