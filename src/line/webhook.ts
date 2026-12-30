@@ -1,10 +1,10 @@
 import { groupHelp, handleGroupCommand, handlePrivateCommand, privateHelp } from "../commands/handle";
 import { parseCommand } from "../commands/parse";
-import { claimNotices, releaseNotices } from "../domain/notices";
 import { deactivateGroup, ensureGroup, removeMember, saveUser, touchMember } from "../domain/people";
 import type { Env } from "../env";
 import { getProfile, reply } from "./client";
 import { type Message, text } from "./messages";
+import { claimPending } from "./outbox";
 
 interface Source {
   type: "user" | "group" | "room";
@@ -85,14 +85,14 @@ async function handleGroupEvent(env: Env, event: LineEvent, groupId: string, use
     messages = [text("LINE 沒有告訴我你是誰，請更新手機版 LINE 再試一次。")];
   }
 
-  // 有待通知事項就搭這次免費回覆一起送出
-  const notices = await claimNotices(env.DB, groupId, now);
-  if (notices.length) messages.push(text(notices.map((n) => n.text).join("\n")));
+  // 有待通知事項或活動提醒，就搭這次免費回覆一起送出
+  const pending = await claimPending(env, groupId, now);
+  messages.push(...pending.messages);
   if (!messages.length) return;
   let sent = false;
   try {
     sent = await reply(env, event.replyToken, messages);
   } finally {
-    if (!sent) await releaseNotices(env.DB, notices);
+    if (!sent) await pending.release();
   }
 }

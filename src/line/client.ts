@@ -17,6 +17,27 @@ export async function reply(env: Env, replyToken: string, messages: Message[]): 
   return res.ok;
 }
 
+/**
+ * 推播到群組，會依群組人數扣每月額度。
+ * key 相同的推播，LINE 在 24 小時內只送一次，逾時後重試才不會重複。
+ */
+export async function push(env: Env, to: string, messages: Message[], key: string): Promise<boolean> {
+  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  // LINE 要求 UUID 格式
+  const retryKey = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  const res = await fetch(`${base(env)}/v2/bot/message/push`, {
+    method: "POST",
+    headers: { ...auth(env), "Content-Type": "application/json", "X-Line-Retry-Key": retryKey },
+    body: JSON.stringify({ to, messages }),
+    signal: AbortSignal.timeout(TIMEOUT),
+  });
+  // 409：同一則之前已經送出
+  if (res.ok || res.status === 409) return true;
+  console.error("LINE push failed", res.status, await res.text());
+  return false;
+}
+
 async function get<T>(env: Env, path: string): Promise<T | null> {
   const res = await fetch(`${base(env)}${path}`, { headers: auth(env), signal: AbortSignal.timeout(TIMEOUT) });
   if (res.ok) return res.json<T>();
