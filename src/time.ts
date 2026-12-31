@@ -23,6 +23,15 @@ export function formatTaipei(ms: number, now: number): string {
   return `${year}${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEKDAYS[d.getUTCDay()]}）${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
+/** year 是 YYYY（台北時間）。start、end 是 UTC 毫秒，不含 end。 */
+export function yearInfo(year: string) {
+  if (!/^[1-9]\d{3}$/.test(year)) return null;
+  const next = String(Number(year) + 1);
+  const start = parseTaipei(`${year}-01-01T00:00`);
+  const end = parseTaipei(`${next}-01-01T00:00`);
+  return start === null || end === null ? null : { year, start, end, next, prev: String(Number(year) - 1) };
+}
+
 /** 月曆要用的資料，month 是 YYYY-MM（台北時間）。start、end 是 UTC 毫秒，不含 end。 */
 export function monthInfo(month: string) {
   const start = parseTaipei(`${month}-01T00:00`);

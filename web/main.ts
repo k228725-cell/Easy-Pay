@@ -3,6 +3,7 @@ import { calendarPage } from "./calendar";
 import { reportPage } from "./report";
 import { type Tag, tagPicker, tagRow } from "./tags";
 import { avatar, dateParts, signupStamp, stamp, ticket } from "./ticket";
+import { recapPage, yearPage } from "./year";
 import { call, errorLine, field, h, leavePage, money, notice, run, show, signIn } from "./ui";
 
 interface Liff {
@@ -217,7 +218,9 @@ async function open() {
   const params = new URLSearchParams(location.search);
   const page = params.get("p") ?? "mine";
   tabs.hidden = page === "new";
-  for (const tab of tabs.querySelectorAll("a")) tab.ariaCurrent = tab.getAttribute("href") === `?p=${page}` ? "page" : null;
+  // 年報和群組回顧都從月報進去
+  const section = page === "year" || page === "recap" ? "report" : page;
+  for (const tab of tabs.querySelectorAll("a")) tab.ariaCurrent = tab.getAttribute("href") === `?p=${section}` ? "page" : null;
   await route(page, params).catch(failed);
 }
 
@@ -236,6 +239,8 @@ async function route(page: string, params: URLSearchParams) {
     return calendarPage(params.get("m"), Number(params.get("d")));
   }
   if (page === "report") return reportPage(params.get("m"));
+  if (page === "year") return yearPage(params.get("y"));
+  if (page === "recap") return recapPage(params.get("y"), g);
   if (page === "bill" && eventId) return billPage(eventId);
   if (page === "dues") return duesPage();
   return myEventsPage();
