@@ -85,7 +85,7 @@ async function handleGroupEvent(env: Env, event: LineEvent, groupId: string, use
     messages = [text("LINE 沒有告訴我你是誰，請更新手機版 LINE 再試一次。")];
   }
 
-  // 有待通知事項或活動提醒，就搭這次免費回覆一起送出
+  // 有待通知事項或提醒，就搭這次免費回覆一起送出
   const pending = await claimPending(env, groupId, now);
   messages.push(...pending.messages);
   if (!messages.length) return;

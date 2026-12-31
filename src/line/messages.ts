@@ -1,5 +1,6 @@
 import type { Attendee } from "../domain/signup";
 import type { EventRow, MyEvent } from "../domain/events";
+import type { UnpaidBill } from "../domain/reminders";
 import type { Tag } from "../domain/tags";
 import { formatTaipei, toTaipeiInput } from "../time";
 
@@ -113,6 +114,12 @@ export function linkCard(title: string, description: string, label: string, uri:
       footer: { type: "box", layout: "vertical", contents: [openLink(label, uri, "primary")] },
     },
   };
+}
+
+/** 待繳提醒。群組裡大家都看得到，所以只寫幾筆，不寫名字和金額。 */
+export function duesReminder(bills: UnpaidBill[], uri: string): Message {
+  const lines = bills.map((b) => `「${b.title}」還有 ${b.unpaid} 筆沒付`);
+  return linkCard("待繳提醒", `${lines.join("\n")}\n已經付過的人，請打開標記「已付款」。`, "看我的待繳", uri);
 }
 
 /** 指令選單。按鈕會替使用者送出指令，不用自己打字；lines 是需要帶編號、只能打字的指令。 */

@@ -20,6 +20,6 @@
     "LIFF_ID": "2013482279-0euWhxwy"
   },
   // UTC 19:30 = 台北 03:30，清掉過期的 webhook 去重紀錄
-  // UTC 12:00 到 12:50 = 台北晚上 8 點起每 10 分鐘，推播還沒送出的活動提醒；要和 src/index.ts 的 REMINDER_CRON 一致
+  // UTC 12:00 到 12:50 = 台北晚上 8 點起每 10 分鐘，推播還沒送出的活動提醒和待繳提醒；要和 src/index.ts 的 REMINDER_CRON 一致
   "triggers": { "crons": ["30 19 * * *", "*/10 12 * * *"] }
 }
