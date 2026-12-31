@@ -44,7 +44,7 @@ async function postToChat(message: string): Promise<boolean> {
   }
 }
 
-function eventForm(heading: string, submitLabel: string, initial: Partial<EventDetail>, submit: (data: object) => Promise<void>, back?: () => void) {
+function eventForm(heading: string, submitLabel: string, initial: Partial<EventDetail>, submit: (data: object) => Promise<void>, back?: () => void, intro?: string) {
   const input = (name: string, props: Partial<HTMLInputElement>) => {
     const el = h("input");
     Object.assign(el, { name, autocomplete: "off", ...props });
@@ -68,16 +68,31 @@ function eventForm(heading: string, submitLabel: string, initial: Partial<EventD
     e.preventDefault();
     void run(button, error, () => submit({ ...Object.fromEntries(new FormData(form)), tags: tags.value() }));
   };
-  show(h("h1", {}, heading), form);
+  show(h("h1", {}, heading), notice(intro), form);
+}
+
+/** 建立活動。post = 這個頁面是從活動所在的群組打開的，可以直接貼出報名卡片 */
+async function createEvent(data: object, g: string, post: boolean) {
+  const { id } = await call<{ id: number }>("POST", "/events", { ...data, g });
+  if (post && (await postToChat(`活動 ${id}`))) return liff.closeWindow();
+  renderEvent(await call<EventDetail>("GET", `/events/${id}`), `活動建立好了！回群組輸入「活動 ${id}」，大家就能報名。`);
 }
 
 async function newEventPage(g: string) {
   const group = await call<{ name: string; tags: Tag[] }>("POST", "/group", { g });
-  eventForm(`在「${group.name}」開團`, "建立活動", { groupTags: group.tags }, async (data) => {
-    const { id } = await call<{ id: number }>("POST", "/events", { ...data, g });
-    if (await postToChat(`活動 ${id}`)) return liff.closeWindow();
-    renderEvent(await call<EventDetail>("GET", `/events/${id}`), `活動建立好了！回群組輸入「活動 ${id}」，大家就能報名。`);
-  });
+  eventForm(`在「${group.name}」開團`, "建立活動", { groupTags: group.tags }, (data) => createEvent(data, g, true));
+}
+
+/** 再開一團：照舊活動填好表單，日期先帶之後的同一個星期幾 */
+async function repeatPage(from: number, g: string) {
+  if (g) await call("POST", "/group", { g });
+  const { name, g: group, ...old } = await call<Partial<EventDetail> & { name: string; g: string }>("GET", `/events/${from}/repeat`);
+  const d = dateParts(old.startsAt!);
+  // 沒有 g 就不是從這個群組的卡片進來的，貼出去可能貼錯群組
+  eventForm(`在「${name}」再開一團`, "建立活動", old, (data) => createEvent(data, group, !!g), () => {
+    history.replaceState(null, "", `?p=event&e=${from}${g && `&g=${encodeURIComponent(g)}`}`);
+    void open();
+  }, `內容照「${old.title}」填好了，日期先帶 ${d.month}/${d.day}（${d.weekday}），請確認後再建立。`);
 }
 
 function renderEvent(e: EventDetail, message?: string, pressed = false) {
@@ -119,6 +134,11 @@ function renderEvent(e: EventDetail, message?: string, pressed = false) {
     renderEvent(await call<EventDetail>("PUT", `/events/${e.id}`, data), "已儲存。");
   }, () => renderEvent(e));
 
+  // 從群組卡片進來的，帶著群組代碼，開好團才能直接貼回群組
+  const from = new URLSearchParams(location.search);
+  const g = from.get("p") === "event" && from.get("e") === String(e.id) ? from.get("g") : null;
+  const again = (!open || e.canEdit) && h("a", { className: "button", href: `?${new URLSearchParams({ p: "new", from: String(e.id), ...(g && { g }) })}` }, "再開一團");
+
   const mark = e.cancelled ? stamp("已取消", "blue") : signupStamp(e.mine?.status, pressed);
   const going = names("going");
   const waiting = names("waitlist");
@@ -152,6 +172,7 @@ function renderEvent(e: EventDetail, message?: string, pressed = false) {
       waiting.length > 0 && h("h2", {}, `候補 ${e.waiting} 人`),
       waiting.length > 0 && h("ol", { className: "crowd" }, ...waiting)),
     e.canEdit && h("div", { className: "two" }, h("button", { type: "button", onclick: edit }, "修改活動"), e.canCancel && cancel),
+    again,
   );
 }
 
@@ -227,7 +248,10 @@ async function open() {
 async function route(page: string, params: URLSearchParams) {
   const g = params.get("g") ?? "";
   const eventId = Number(params.get("e"));
-  if (page === "new") return newEventPage(g);
+  if (page === "new") {
+    const from = Number(params.get("from"));
+    return from ? repeatPage(from, g) : newEventPage(g);
+  }
   if (page === "event" && eventId) {
     // 第一次從群組連結進來的人，先確認群組身分
     if (g) await call("POST", "/group", { g });

@@ -23,6 +23,12 @@ export function formatTaipei(ms: number, now: number): string {
   return `${year}${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEKDAYS[d.getUTCDay()]}）${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
+/** 之後最近一次同星期、同時間，至少晚一週。台北沒有日光節約時間，直接加整週。 */
+export function sameTimeNextWeek(ms: number, now: number): number {
+  const week = 7 * 86_400_000;
+  return ms + Math.max(1, Math.floor((now - ms) / week) + 1) * week;
+}
+
 /** year 是 YYYY（台北時間）。start、end 是 UTC 毫秒，不含 end。 */
 export function yearInfo(year: string) {
   if (!/^[1-9]\d{3}$/.test(year)) return null;

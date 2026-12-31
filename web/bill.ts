@@ -59,6 +59,7 @@ function render(b: Bill, message?: string) {
       b.state === "settled" ? stamp("已結算", "green") : b.state === "open" ? stamp("記帳中", "blue") : null),
     error,
     ...(b.state === "none" ? startCard(b, act) : b.isHost ? hostCards(b as HostBill, act) : memberCards(b, act)),
+    b.isHost && b.started !== false && h("a", { className: "button", href: `?p=new&from=${b.id}` }, "再開一團"),
   );
 }
 

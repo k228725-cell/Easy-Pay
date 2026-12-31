@@ -13,6 +13,7 @@ export const groupHelp = (title = "EasyPay 指令") =>
     "取消 12：取消報名",
     "名單 12：看誰要去",
     "拆帳 12：12 號活動的帳",
+    "再開 12：照 12 號活動再開一團",
     "叫我 小明：改自己顯示的名字",
   ]);
 
@@ -72,6 +73,10 @@ export async function handleGroupCommand(env: Env, cmd: Command, groupId: string
   // 別的群組的活動一律當作不存在
   if (!event || event.group_id !== groupId) return [text(NOT_FOUND)];
   if (cmd.type === "roster") return [text(rosterText(event, await attendees(env.DB, event.id)))];
+  // 取消的活動也能再開
+  if (cmd.type === "repeat") {
+    return [linkCard(`再開一團：${event.title}`, "內容都先填好了，確認日期就能開團。", "填寫活動", liffUrl(env, { p: "new", from: String(event.id), g }))];
+  }
   if (event.status === "cancelled") return [text(`「${event.title}」已經取消了。`)];
   if (cmd.type === "show") return [eventCards([event], now, detailUrl)];
   if (cmd.type === "bill") {

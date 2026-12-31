@@ -11,7 +11,7 @@ import { groupTags, type Tag } from "../domain/tags";
 import { verifyIdToken } from "../line/client";
 import { party, promotedText } from "../line/messages";
 import { groupToken } from "../links";
-import { formatTaipei, monthInfo, toTaipeiInput, yearInfo } from "../time";
+import { formatTaipei, monthInfo, sameTimeNextWeek, toTaipeiInput, yearInfo } from "../time";
 import { bill } from "./bill";
 import { type App, body, type Ctx, fail } from "./http";
 
@@ -216,6 +216,22 @@ api.post("/events", async (c) => {
 api.get("/events/:id", async (c) => {
   const event = await visibleEvent(c);
   return event ? c.json(await eventJson(c, event)) : fail(c, 404, NOT_FOUND);
+});
+
+/** 再開一團：照這場活動填好的開團表單。群組成員都能用，建立的人就是新的主揪。 */
+api.get("/events/:id/repeat", async (c) => {
+  const event = await visibleEvent(c);
+  if (!event) return fail(c, 404, NOT_FOUND);
+  const now = Date.now();
+  const group = await c.env.DB.prepare("SELECT name FROM chat_groups WHERE group_id = ?1").bind(event.group_id).first<{ name: string | null }>();
+  return c.json({
+    name: group?.name ?? "群組",
+    // 給群組代碼，不直接提供 LINE groupId
+    g: await groupToken(c.env, event.group_id, now),
+    title: event.title, location: event.location, capacity: event.capacity, fee: event.fee, note: event.note,
+    startsAt: toTaipeiInput(sameTimeNextWeek(event.starts_at, now)),
+    tags: tagsOf(event), groupTags: await groupTags(c.env.DB, event.group_id),
+  });
 });
 
 api.put("/events/:id", async (c) => {
