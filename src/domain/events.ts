@@ -43,6 +43,14 @@ export async function getEvent(db: D1Database, id: number) {
   return db.prepare(`${SELECT_EVENT} WHERE e.id = ?1`).bind(id).first<EventRow>();
 }
 
+export async function eventsByIds(db: D1Database, ids: number[]) {
+  const { results } = await db
+    .prepare(`${SELECT_EVENT} WHERE e.id IN (SELECT value FROM json_each(?1)) ORDER BY e.starts_at, e.id`)
+    .bind(JSON.stringify(ids))
+    .all<EventRow>();
+  return results;
+}
+
 export async function upcomingEvents(db: D1Database, groupId: string, now: number, limit = 10) {
   const { results } = await db
     .prepare(`${SELECT_EVENT} WHERE e.group_id = ?1 AND e.status = 'open' AND e.starts_at > ?2 ORDER BY e.starts_at, e.id LIMIT ?3`)

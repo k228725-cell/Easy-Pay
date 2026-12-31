@@ -2,9 +2,13 @@ import { Hono } from "hono";
 import { api } from "./api/routes";
 import { verifyLineSignature } from "./crypto";
 import type { Env } from "./env";
+import { pushReminders } from "./line/outbox";
 import { handleEvents, type LineEvent } from "./line/webhook";
 
 const WEBHOOK_RETENTION = 7 * 24 * 60 * 60 * 1000;
+
+/** 要和 wrangler.jsonc 的 crons 一致。其他時段不能推播，免得半夜吵人。 */
+export const REMINDER_CRON = "*/10 12 * * *";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -29,7 +33,8 @@ app.onError((error, c) => {
 
 export default {
   fetch: app.fetch,
-  async scheduled(_controller: unknown, env: Env) {
+  async scheduled(controller: { cron?: string }, env: Env) {
+    if (controller.cron === REMINDER_CRON) return pushReminders(env, Date.now());
     await env.DB.prepare("DELETE FROM webhook_events WHERE received_at < ?1").bind(Date.now() - WEBHOOK_RETENTION).run();
   },
 } satisfies ExportedHandler<Env>;

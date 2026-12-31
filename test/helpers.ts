@@ -11,6 +11,9 @@ export const line = {
   replies: [] as { replyToken: string; messages: any[] }[],
   members: new Map<string, string>(),
   failReply: false,
+  pushes: [] as { to: string; messages: any[]; key: string }[],
+  /** 推播要回的狀態碼 */
+  pushStatus: 200,
 };
 
 export async function reset() {
@@ -22,6 +25,8 @@ export async function reset() {
   );
   line.replies = [];
   line.failReply = false;
+  line.pushes = [];
+  line.pushStatus = 200;
   line.members = new Map([["Ua", "小安"], ["Ub", "小寶"], ["Uc", "小成"], ["Ud", "小迪"]]);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
@@ -30,6 +35,10 @@ export async function reset() {
       if (line.failReply) return new Response("{}", { status: 400 });
       line.replies.push(JSON.parse(String(init!.body)));
       return Response.json({});
+    }
+    if (url.pathname === "/v2/bot/message/push") {
+      line.pushes.push({ ...JSON.parse(String(init!.body)), key: new Headers(init!.headers).get("X-Line-Retry-Key") });
+      return new Response("{}", { status: line.pushStatus });
     }
     if (url.pathname === "/oauth2/v2.1/verify") {
       const sub = new URLSearchParams(String(init!.body)).get("id_token")!.replace("id-", "");

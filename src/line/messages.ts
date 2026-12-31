@@ -1,7 +1,7 @@
 import type { Attendee } from "../domain/signup";
 import type { EventRow, MyEvent } from "../domain/events";
 import type { Tag } from "../domain/tags";
-import { formatTaipei } from "../time";
+import { formatTaipei, toTaipeiInput } from "../time";
 
 export type Message = { type: "text"; text: string } | { type: "flex"; altText: string; contents: object };
 
@@ -72,6 +72,18 @@ export function eventCards(events: EventRow[], now: number, detailUrl: (id: numb
   }));
   const altText = events.length === 1 ? `活動：${events[0]!.title}` : `近期活動 ${events.length} 場`;
   return { type: "flex", altText, contents: bubbles.length === 1 ? bubbles[0]! : { type: "carousel", contents: bubbles } };
+}
+
+/** 活動提醒：一行文字說明是哪天幾點，加上可以直接取消的報名卡片 */
+export function reminderMessages(events: EventRow[], now: number, detailUrl: (id: number) => string): Message[] {
+  const today = toTaipeiInput(now).slice(0, 10);
+  const lines = events.map((e) => {
+    const [date, time] = toTaipeiInput(e.starts_at).split("T");
+    return `${date === today ? "今天" : "明天"} ${time}「${e.title}」`;
+  });
+  const cards = eventCards(events, now, detailUrl);
+  // 卡片是最後一則，手機通知顯示的是它的替代文字
+  return [text(`活動提醒\n${lines.join("\n")}\n不能來的話，請記得按「不去了」。`), { ...cards, altText: `提醒：${lines[0]}${lines.length > 1 ? `等 ${lines.length} 場` : ""}` } as Message];
 }
 
 export function myEventCards(events: MyEvent[], now: number, detailUrl: (id: number) => string): Message {
