@@ -1,5 +1,6 @@
 import { type Bill, loadBills, totals } from "./bill";
 import { type PastEvent, startedEvents } from "./events";
+import { toTaipeiInput } from "../time";
 import type { Tag } from "./tags";
 
 export interface ReportEvent {
@@ -25,6 +26,9 @@ const myShare = (bill: Bill | undefined, userId: string) => {
   return me ? totals(bill!).get(me.id)!.owed : null;
 };
 
+/** 只算結算過的；記帳中的金額還會變，另外列 */
+const settled = (e: ReportEvent) => (e.event.settled_at ? e.spent ?? 0 : 0);
+
 /** 某段時間內，我主揪或參加過、已經開始的活動，以及我自己的花費 */
 export async function buildReport(db: D1Database, userId: string, start: number, end: number, now: number) {
   const rows = await startedEvents(db, userId, start, Math.min(end, now + 1));
@@ -41,8 +45,6 @@ export async function buildReport(db: D1Database, userId: string, start: number,
     };
   });
 
-  // 只算結算過的；記帳中的金額還會變，另外列
-  const settled = (e: ReportEvent) => (e.event.settled_at ? e.spent ?? 0 : 0);
   const joined = events.filter((e) => e.joined);
   const byTag = new Map<string | null, TagSummary>();
   for (const e of joined) {
@@ -62,4 +64,15 @@ export async function buildReport(db: D1Database, userId: string, start: number,
     // 沒有標籤的排最後
     tags: [...byTag.values()].sort((a, b) => Number(!a.tag) - Number(!b.tag) || b.count - a.count || b.spent - a.spent),
   };
+}
+
+/** 全年 12 個月，每個月參加幾場、花多少 */
+export function byMonth(year: string, events: ReportEvent[]) {
+  const months = Array.from({ length: 12 }, (_, i) => ({ month: `${year}-${String(i + 1).padStart(2, "0")}`, joined: 0, spent: 0 }));
+  for (const e of events) {
+    const month = months[Number(toTaipeiInput(e.event.starts_at).slice(5, 7)) - 1]!;
+    month.joined += Number(e.joined);
+    month.spent += settled(e);
+  }
+  return months;
 }

@@ -64,6 +64,18 @@ export async function isMember(db: D1Database, groupId: string, userId: string) 
   return row !== null;
 }
 
+/** 我所在、BOT 也還在的群組 */
+export async function myGroups(db: D1Database, userId: string) {
+  const { results } = await db
+    .prepare(
+      `SELECT g.group_id, COALESCE(g.name, '群組') AS name FROM group_members m JOIN chat_groups g USING (group_id)
+       WHERE m.user_id = ?1 AND g.active = 1 ORDER BY g.name, g.group_id`,
+    )
+    .bind(userId)
+    .all<{ group_id: string; name: string }>();
+  return results;
+}
+
 /** 從群組連結進來的人：向 LINE 確認真的在群組裡才放行，避免連結被轉傳出去 */
 export async function admitByLink(env: Env, groupId: string, userId: string) {
   if (await isMember(env.DB, groupId, userId)) return true;

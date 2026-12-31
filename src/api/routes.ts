@@ -3,13 +3,15 @@ import { readToken, signToken } from "../crypto";
 import { loadBill } from "../domain/bill";
 import { calendarEvents, cancelEvent, createEvent, type EventRow, getEvent, myPastEvents, myUpcomingEvents, parseEventInput, type PastEvent, updateEvent } from "../domain/events";
 import { addNotice } from "../domain/notices";
-import { admitByLink, isMember, saveUser } from "../domain/people";
+import { admitByLink, isMember, myGroups, saveUser } from "../domain/people";
 import { attendees, getSignup, MAX_GUESTS, promoteWaitlist, signUp, withdraw } from "../domain/signup";
-import { buildReport } from "../domain/report";
+import { buildRecap } from "../domain/recap";
+import { buildReport, byMonth } from "../domain/report";
 import { groupTags, type Tag } from "../domain/tags";
 import { verifyIdToken } from "../line/client";
 import { party, promotedText } from "../line/messages";
-import { formatTaipei, monthInfo, toTaipeiInput } from "../time";
+import { groupToken } from "../links";
+import { formatTaipei, monthInfo, toTaipeiInput, yearInfo } from "../time";
 import { bill } from "./bill";
 import { type App, body, type Ctx, fail } from "./http";
 
@@ -155,6 +157,47 @@ api.get("/report", async (c) => {
       ...e, id: event.id, title: event.title, when: formatTaipei(event.starts_at, now), startsAt: toTaipeiInput(event.starts_at),
       canBill: e.host || !!event.in_bill, bill: billState(event),
     })),
+  });
+});
+
+function requestedYear(c: Ctx, now: number) {
+  const thisYear = toTaipeiInput(now).slice(0, 4);
+  const info = yearInfo(c.req.query("year") ?? thisYear);
+  return info && { ...info, thisYear };
+}
+
+/** 個人年報，只有自己看得到 */
+api.get("/report/year", async (c) => {
+  const now = Date.now();
+  const info = requestedYear(c, now);
+  if (!info) return fail(c, 400, "年份不正確");
+  const userId = c.get("userId");
+  const { events, ...report } = await buildReport(c.env.DB, userId, info.start, info.end, now);
+  const groups = await myGroups(c.env.DB, userId);
+  return c.json({
+    ...report,
+    year: info.year, thisYear: info.thisYear, prev: info.prev, next: info.next,
+    months: byMonth(info.year, events),
+    // 給群組代碼，不直接提供 LINE groupId
+    groups: await Promise.all(groups.map(async (g) => ({ name: g.name, g: await groupToken(c.env, g.group_id, now) }))),
+  });
+});
+
+/** 群組年度回顧。全群組都看得到，不含金額。 */
+api.get("/recap", async (c) => {
+  const now = Date.now();
+  const info = requestedYear(c, now);
+  if (!info) return fail(c, 400, "年份不正確");
+  const groupId = await admit(c, c.req.query("g"));
+  if (!groupId) return fail(c, 403, "這個連結已失效，或你不在這個群組裡。請回群組重新輸入「年度回顧」。");
+  const group = await c.env.DB.prepare("SELECT name FROM chat_groups WHERE group_id = ?1").bind(groupId).first<{ name: string | null }>();
+  const { startsAt, biggest, ...recap } = await buildRecap(c.env.DB, groupId, c.get("userId"), info.start, info.end, now);
+  const months = Array<number>(12).fill(0);
+  for (const ms of startsAt) months[Number(toTaipeiInput(ms).slice(5, 7)) - 1]!++;
+  return c.json({
+    ...recap, months, name: group?.name ?? "群組",
+    year: info.year, thisYear: info.thisYear, prev: info.prev, next: info.next,
+    biggest: biggest && { id: biggest.id, title: biggest.title, headcount: biggest.headcount, when: formatTaipei(biggest.starts_at, now) },
   });
 });
 
